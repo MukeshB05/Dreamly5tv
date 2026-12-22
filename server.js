@@ -14,6 +14,10 @@ app.use('/image/logos', express.static(path.join(__dirname, 'image', 'logos'), {
   immutable: true,
 }));
 
+app.use('/assets', express.static(path.join(__dirname, 'public', 'assets'), {
+  maxAge: '7d',
+}));
+
 app.use('/image', express.static(path.join(__dirname, 'image'), {
   maxAge: '1d',
 }));
