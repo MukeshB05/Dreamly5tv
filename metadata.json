@@ -1,4 +1,8 @@
 {
   "name": "Dreamly5 LIVE TV",
-  "description": "Live TV streaming web app featuring channel browsing, category filtering, search, and multi-source HLS/DASH playback."
+  "description": "Live TV streaming web app featuring channel browsing, category filtering, search, and multi-source HLS/DASH playback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
