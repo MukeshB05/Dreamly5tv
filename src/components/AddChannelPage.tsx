@@ -1,0 +1,850 @@
+import { useMemo, useRef, useState } from 'react';
+import { CATEGORIES, getChannelNumber } from '../data/categories';
+import type { Channel, ChannelSource } from '../types';
+import {
+  downloadTextFile,
+  formatChannelsAsTypeScript,
+  sanitizeChannelList,
+  type StorageBackend,
+} from '../utils/channelStore';
+import {
+  detectStreamType,
+  getPrimarySourceTypes,
+  isSafeImageSrc,
+  validateChannelInput,
+  type StreamType,
+} from '../utils/channelValidation';
+import { ChannelThumb } from './ChannelThumb';
+import { StreamPreviewPlayer } from './StreamPreviewPlayer';
+
+interface SourceDraft {
+  id: string;
+  name: string;
+  url: string;
+  type: StreamType;
+  kid: string;
+  key: string;
+}
+
+interface AddChannelPageProps {
+  channels: Channel[];
+  backend: StorageBackend;
+  onSaveChannels: (next: Channel[]) => Promise<{ ok: boolean; backend: StorageBackend; message: string }>;
+  onResetChannels: () => void;
+  onBackToPlayer: () => void;
+  onPlayChannelInPlayer: (channel: Channel) => void;
+}
+
+const SELECTABLE_CATEGORIES = CATEGORIES.filter((c) => c.value !== 'all');
+
+let draftIdSeq = 1;
+function makeSourceDraft(partial?: Partial<SourceDraft>, index = 0): SourceDraft {
+  return {
+    id: `src-${draftIdSeq++}`,
+    name: partial?.name ?? `Server ${index + 1}`,
+    url: partial?.url ?? '',
+    type: partial?.type ?? 'hls',
+    kid: partial?.kid ?? '',
+    key: partial?.key ?? '',
+  };
+}
+
+function channelToSourceDrafts(channel: Channel): SourceDraft[] {
+  if (!channel.sources || channel.sources.length === 0) {
+    return [makeSourceDraft({}, 0)];
+  }
+  return channel.sources.map((src, i) => {
+    const rawType = (src.type || detectStreamType(src.url || '')).toLowerCase();
+    const type: StreamType = rawType === 'dash' || rawType === 'embed' ? rawType : 'hls';
+    return makeSourceDraft(
+      {
+        name: src.name || `Server ${i + 1}`,
+        url: src.url || '',
+        type,
+        kid: src.drm?.kid || '',
+        key: src.drm?.key || '',
+      },
+      i,
+    );
+  });
+}
+
+function normalizeCategoriesList(cat?: string | string[]): string[] {
+  if (!cat) return [];
+  return Array.isArray(cat) ? cat.filter(Boolean) : [cat];
+}
+
+export function AddChannelPage({
+  channels,
+  backend,
+  onSaveChannels,
+  onResetChannels,
+  onBackToPlayer,
+  onPlayChannelInPlayer,
+}: AddChannelPageProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const formTopRef = useRef<HTMLDivElement | null>(null);
+
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [name, setName] = useState('');
+  const [number, setNumber] = useState('');
+  const [description, setDescription] = useState('');
+  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const [customCategory, setCustomCategory] = useState('');
+  const [img, setImg] = useState('');
+  const [imgFallback, setImgFallback] = useState('');
+  const [sources, setSources] = useState<SourceDraft[]>(() => [makeSourceDraft({}, 0)]);
+
+  const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const [listSearch, setListSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | StreamType>('all');
+  const [confirmDeleteIdx, setConfirmDeleteIdx] = useState<number | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  const [previewState, setPreviewState] = useState<{
+    source: ChannelSource | null;
+    channelName: string;
+  }>({ source: null, channelName: '' });
+
+  const stats = useMemo(() => {
+    let hls = 0;
+    let dash = 0;
+    let embed = 0;
+    let drm = 0;
+    for (const ch of channels) {
+      const types = getPrimarySourceTypes(ch);
+      if (types.includes('hls')) hls++;
+      if (types.includes('dash')) dash++;
+      if (types.includes('embed')) embed++;
+      if ((ch.sources || []).some((s) => s.drm?.kid && s.drm?.key)) drm++;
+    }
+    return { total: channels.length, hls, dash, embed, drm };
+  }, [channels]);
+
+  const filteredRows = useMemo(() => {
+    const q = listSearch.trim().toLowerCase();
+    return channels
+      .map((channel, index) => ({
+        channel,
+        index,
+        channelNumber: getChannelNumber(channel, index),
+        types: getPrimarySourceTypes(channel),
+      }))
+      .filter((row) => {
+        if (typeFilter !== 'all' && !row.types.includes(typeFilter)) return false;
+        if (!q) return true;
+        const cats = normalizeCategoriesList(row.channel.category).join(' ').toLowerCase();
+        return (
+          (row.channel.name || '').toLowerCase().includes(q) ||
+          row.channelNumber.toLowerCase().includes(q) ||
+          cats.includes(q) ||
+          (row.channel.description || '').toLowerCase().includes(q)
+        );
+      });
+  }, [channels, listSearch, typeFilter]);
+
+  const resetForm = () => {
+    setEditingIndex(null);
+    setName('');
+    setNumber('');
+    setDescription('');
+    setSelectedCategories([]);
+    setCustomCategory('');
+    setImg('');
+    setImgFallback('');
+    setSources([makeSourceDraft({}, 0)]);
+  };
+
+  const toggleCategory = (catValue: string) => {
+    setSelectedCategories((prev) =>
+      prev.includes(catValue) ? prev.filter((c) => c !== catValue) : [...prev, catValue],
+    );
+  };
+
+  const updateSource = (id: string, patch: Partial<SourceDraft>) => {
+    setSources((prev) =>
+      prev.map((src) => {
+        if (src.id !== id) return src;
+        const next = { ...src, ...patch };
+        if (patch.url !== undefined && !patch.type && patch.url.trim()) {
+          const detected = detectStreamType(patch.url);
+          if (detected === 'dash' || detected === 'embed' || detected === 'hls') {
+            next.type = detected;
+          }
+        }
+        return next;
+      }),
+    );
+  };
+
+  const addSource = () => {
+    setSources((prev) => [...prev, makeSourceDraft({}, prev.length)]);
+  };
+
+  const removeSource = (id: string) => {
+    setSources((prev) => (prev.length <= 1 ? prev : prev.filter((s) => s.id !== id)));
+  };
+
+  const testSourceDraft = (draft: SourceDraft) => {
+    const src: ChannelSource = {
+      name: draft.name.trim() || 'Preview',
+      url: draft.url.trim(),
+      type: draft.type,
+      ...(draft.type === 'dash' && draft.kid.trim() && draft.key.trim()
+        ? { drm: { kid: draft.kid.trim(), key: draft.key.trim() } }
+        : {}),
+    };
+    setPreviewState({ source: src, channelName: name.trim() || 'Draft channel' });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+
+    const extraCats = customCategory
+      .split(',')
+      .map((c) => c.trim())
+      .filter(Boolean);
+    const mergedCategories = Array.from(new Set([...selectedCategories, ...extraCats]));
+
+    const draftChannel: Partial<Channel> = {
+      name,
+      number: number.trim() || undefined,
+      description,
+      category: mergedCategories,
+      img: img.trim() || undefined,
+      imgFallback: imgFallback.trim() || undefined,
+      sources: sources.map((s, i) => ({
+        name: s.name.trim() || `Server ${i + 1}`,
+        url: s.url.trim(),
+        type: s.type,
+        ...(s.type === 'dash' && (s.kid.trim() || s.key.trim())
+          ? { drm: { kid: s.kid.trim(), key: s.key.trim() } }
+          : {}),
+      })),
+    };
+
+    const { channel, error } = validateChannelInput(draftChannel);
+    if (error || !channel) {
+      setFeedback({ kind: 'error', text: error || 'Invalid channel details.' });
+      return;
+    }
+
+    const nextList =
+      editingIndex !== null
+        ? channels.map((item, idx) => (idx === editingIndex ? channel : item))
+        : [...channels, channel];
+
+    setIsSaving(true);
+    const result = await onSaveChannels(nextList);
+    setIsSaving(false);
+
+    if (!result.ok) {
+      setFeedback({ kind: 'error', text: result.message });
+      return;
+    }
+
+    setFeedback({
+      kind: 'success',
+      text:
+        editingIndex !== null
+          ? `Updated "${channel.name}". ${result.message}`
+          : `Added "${channel.name}". ${result.message}`,
+    });
+    resetForm();
+  };
+
+  const handleEdit = (idx: number) => {
+    const ch = channels[idx];
+    if (!ch) return;
+    setEditingIndex(idx);
+    setName(ch.name || '');
+    setNumber(ch.number !== undefined ? String(ch.number) : '');
+    setDescription(ch.description || '');
+    const allCats = normalizeCategoriesList(ch.category);
+    const presetValues = new Set(SELECTABLE_CATEGORIES.map((c) => c.value));
+    setSelectedCategories(allCats.filter((c) => presetValues.has(c)));
+    setCustomCategory(allCats.filter((c) => !presetValues.has(c)).join(', '));
+    setImg(ch.img || '');
+    setImgFallback(ch.imgFallback || '');
+    setSources(channelToSourceDrafts(ch));
+    setFeedback(null);
+    setConfirmDeleteIdx(null);
+    formTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleDelete = async (idx: number) => {
+    const target = channels[idx];
+    if (!target) return;
+    const nextList = channels.filter((_, i) => i !== idx);
+    if (nextList.length === 0) {
+      setFeedback({ kind: 'error', text: 'At least one channel must remain.' });
+      setConfirmDeleteIdx(null);
+      return;
+    }
+    const result = await onSaveChannels(nextList);
+    setConfirmDeleteIdx(null);
+    if (editingIndex === idx) resetForm();
+    setFeedback({
+      kind: result.ok ? 'success' : 'error',
+      text: result.ok ? `Removed "${target.name}". ${result.message}` : result.message,
+    });
+  };
+
+  const handleMove = async (idx: number, direction: -1 | 1) => {
+    const swapIdx = idx + direction;
+    if (swapIdx < 0 || swapIdx >= channels.length) return;
+    const nextList = [...channels];
+    [nextList[idx], nextList[swapIdx]] = [nextList[swapIdx], nextList[idx]];
+    const result = await onSaveChannels(nextList);
+    if (!result.ok) {
+      setFeedback({ kind: 'error', text: result.message });
+    }
+    if (editingIndex === idx) setEditingIndex(swapIdx);
+    else if (editingIndex === swapIdx) setEditingIndex(idx);
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const list = sanitizeChannelList(Array.isArray(parsed) ? parsed : parsed?.channels);
+      if (!list || list.length === 0) {
+        setFeedback({ kind: 'error', text: 'No valid channels found in that JSON file.' });
+        return;
+      }
+      const result = await onSaveChannels(list);
+      setFeedback({
+        kind: result.ok ? 'success' : 'error',
+        text: result.ok ? `Imported ${list.length} channels. ${result.message}` : result.message,
+      });
+    } catch {
+      setFeedback({ kind: 'error', text: 'Could not read that file. Upload a valid JSON array.' });
+    }
+  };
+
+  const handleExportJson = () => {
+    downloadTextFile('channels.json', JSON.stringify(channels, null, 2), 'application/json');
+    setFeedback({ kind: 'success', text: 'Downloaded channels.json.' });
+  };
+
+  const handleExportTs = () => {
+    downloadTextFile('channels.ts', formatChannelsAsTypeScript(channels), 'text/typescript');
+    setFeedback({
+      kind: 'success',
+      text: 'Downloaded channels.ts (replace src/data/channels.ts and redeploy).',
+    });
+  };
+
+  const safePreviewLogo = img.trim() && isSafeImageSrc(img.trim()) ? img.trim() : '';
+
+  return (
+    <div className="ac-page">
+      <header className="ac-header">
+        <div className="ac-brand">
+          <img src="/image/dreamly5-logo.webp" alt="Dreamly5 LIVE TV" className="ac-brand-logo" />
+          <div>
+            <h1>Add Channel Dashboard</h1>
+            <p className="ac-subtitle">
+              Manage HLS, DASH (ClearKey DRM), and Embed channels ·{' '}
+              {backend === 'server' ? 'Connected to localhost server' : 'Browser storage + Export'}
+            </p>
+          </div>
+        </div>
+        <div className="ac-header-actions">
+          <button type="button" className="ac-btn ac-btn-ghost" onClick={handleExportTs}>
+            <i className="fas fa-file-code" /> Export channels.ts
+          </button>
+          <button type="button" className="ac-btn ac-btn-primary" onClick={onBackToPlayer}>
+            <i className="fas fa-arrow-left" /> Back to Player
+          </button>
+        </div>
+      </header>
+
+      <section className="ac-stats" aria-label="Channel statistics">
+        <div className="ac-stat">
+          <span className="ac-stat-label">Total Channels</span>
+          <strong className="ac-stat-value">{stats.total}</strong>
+        </div>
+        <div className="ac-stat">
+          <span className="ac-stat-label">HLS Streams</span>
+          <strong className="ac-stat-value">{stats.hls}</strong>
+        </div>
+        <div className="ac-stat">
+          <span className="ac-stat-label">DASH Streams</span>
+          <strong className="ac-stat-value">{stats.dash}</strong>
+        </div>
+        <div className="ac-stat">
+          <span className="ac-stat-label">Embed Players</span>
+          <strong className="ac-stat-value">{stats.embed}</strong>
+        </div>
+        <div className="ac-stat">
+          <span className="ac-stat-label">ClearKey DRM</span>
+          <strong className="ac-stat-value">{stats.drm}</strong>
+        </div>
+      </section>
+
+      {feedback && (
+        <div className={`ac-feedback ac-feedback-${feedback.kind}`} role="status">
+          <span>
+            <i className={`fas ${feedback.kind === 'success' ? 'fa-check-circle' : 'fa-exclamation-circle'}`} />{' '}
+            {feedback.text}
+          </span>
+          <button
+            type="button"
+            className="ac-feedback-close"
+            aria-label="Dismiss message"
+            onClick={() => setFeedback(null)}
+          >
+            <i className="fas fa-times" />
+          </button>
+        </div>
+      )}
+
+      <main className="ac-layout">
+        {/* Left: Add / Edit Form */}
+        <section className="ac-card" ref={formTopRef}>
+          <div className="ac-card-header">
+            <h2>{editingIndex !== null ? `Edit Channel #${editingIndex + 1}` : 'Add New Channel'}</h2>
+            {editingIndex !== null && (
+              <button type="button" className="ac-btn ac-btn-ghost ac-btn-xs" onClick={resetForm}>
+                Cancel Edit
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={handleSubmit} className="ac-form">
+            <div className="ac-grid-2">
+              <label className="ac-field">
+                <span>Channel Name *</span>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Sun TV HD"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+
+              <label className="ac-field">
+                <span>Channel Number (optional)</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder={`Auto (${channels.length + 1})`}
+                  value={number}
+                  onChange={(e) => setNumber(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="ac-grid-2">
+              <label className="ac-field">
+                <span>Language / Description</span>
+                <input
+                  type="text"
+                  placeholder="e.g. Tamil, Malayalam, English"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </label>
+
+              <label className="ac-field">
+                <span>Custom Category (comma-separated)</span>
+                <input
+                  type="text"
+                  placeholder="e.g. News, Regional"
+                  value={customCategory}
+                  onChange={(e) => setCustomCategory(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="ac-field">
+              <span>Categories</span>
+              <div className="ac-cat-grid">
+                {SELECTABLE_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.value}
+                    type="button"
+                    className={`ac-cat-chip${selectedCategories.includes(cat.value) ? ' active' : ''}`}
+                    onClick={() => toggleCategory(cat.value)}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="ac-logo-row">
+              <div className="ac-logo-preview">
+                {safePreviewLogo ? (
+                  <img src={safePreviewLogo} alt="Logo preview" />
+                ) : (
+                  <i className="fas fa-tv" aria-hidden="true" />
+                )}
+              </div>
+              <div className="ac-logo-fields">
+                <label className="ac-field">
+                  <span>Logo Path or URL</span>
+                  <input
+                    type="text"
+                    placeholder="/image/logos/my-channel.webp or https://..."
+                    value={img}
+                    onChange={(e) => setImg(e.target.value)}
+                  />
+                </label>
+                <label className="ac-field">
+                  <span>Fallback Logo URL (optional)</span>
+                  <input
+                    type="text"
+                    placeholder="https://..."
+                    value={imgFallback}
+                    onChange={(e) => setImgFallback(e.target.value)}
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="ac-sources-section">
+              <div className="ac-sources-header">
+                <span>Stream Sources (HLS / DASH / Embed)</span>
+                <button type="button" className="ac-btn ac-btn-ghost ac-btn-xs" onClick={addSource}>
+                  <i className="fas fa-plus" /> Add Server
+                </button>
+              </div>
+
+              {sources.map((src, idx) => (
+                <div className="ac-source-box" key={src.id}>
+                  <div className="ac-source-top">
+                    <span className="ac-source-idx">Server {idx + 1}</span>
+                    <div className="ac-source-actions">
+                      <button
+                        type="button"
+                        className="ac-btn ac-btn-ghost ac-btn-xs"
+                        onClick={() => testSourceDraft(src)}
+                        title="Test this stream in preview"
+                      >
+                        <i className="fas fa-play" /> Test
+                      </button>
+                      {sources.length > 1 && (
+                        <button
+                          type="button"
+                          className="ac-btn ac-btn-danger ac-btn-xs"
+                          onClick={() => removeSource(src.id)}
+                          aria-label={`Remove Server ${idx + 1}`}
+                        >
+                          <i className="fas fa-trash" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="ac-grid-2">
+                    <label className="ac-field">
+                      <span>Server Name</span>
+                      <input
+                        type="text"
+                        placeholder={`Server ${idx + 1}`}
+                        value={src.name}
+                        onChange={(e) => updateSource(src.id, { name: e.target.value })}
+                      />
+                    </label>
+
+                    <label className="ac-field">
+                      <span>Stream Type</span>
+                      <select
+                        value={src.type}
+                        onChange={(e) =>
+                          updateSource(src.id, { type: e.target.value as StreamType })
+                        }
+                      >
+                        <option value="hls">HLS (.m3u8)</option>
+                        <option value="dash">DASH (.mpd)</option>
+                        <option value="embed">Embed (iframe)</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="ac-field">
+                    <span>Stream URL *</span>
+                    <input
+                      type="url"
+                      required
+                      placeholder={
+                        src.type === 'dash'
+                          ? 'https://example.com/stream.mpd'
+                          : src.type === 'embed'
+                            ? 'https://example.com/embed/channel'
+                            : 'https://example.com/live.m3u8'
+                      }
+                      value={src.url}
+                      onChange={(e) => updateSource(src.id, { url: e.target.value })}
+                    />
+                  </label>
+
+                  {src.type === 'dash' && (
+                    <div className="ac-grid-2 ac-drm-fields">
+                      <label className="ac-field">
+                        <span>ClearKey KID (optional)</span>
+                        <input
+                          type="text"
+                          placeholder="Hex key ID"
+                          value={src.kid}
+                          onChange={(e) => updateSource(src.id, { kid: e.target.value })}
+                        />
+                      </label>
+                      <label className="ac-field">
+                        <span>ClearKey Key (optional)</span>
+                        <input
+                          type="text"
+                          placeholder="Hex key"
+                          value={src.key}
+                          onChange={(e) => updateSource(src.id, { key: e.target.value })}
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="ac-form-footer">
+              <button type="submit" className="ac-btn ac-btn-primary" disabled={isSaving}>
+                <i className="fas fa-save" />{' '}
+                {isSaving
+                  ? 'Saving...'
+                  : editingIndex !== null
+                    ? 'Update Channel'
+                    : 'Add Channel'}
+              </button>
+              <button type="button" className="ac-btn ac-btn-ghost" onClick={resetForm}>
+                Clear Form
+              </button>
+            </div>
+          </form>
+        </section>
+
+        {/* Right: Preview + Channel Manager */}
+        <div className="ac-right-col">
+          <StreamPreviewPlayer
+            source={previewState.source}
+            channelName={previewState.channelName}
+            onClose={() => setPreviewState({ source: null, channelName: '' })}
+          />
+
+          <section className="ac-card ac-list-card">
+            <div className="ac-card-header ac-list-header">
+              <h2>Channels ({filteredRows.length})</h2>
+              <div className="ac-toolbar">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  hidden
+                  onChange={handleImportFile}
+                />
+                <button
+                  type="button"
+                  className="ac-btn ac-btn-ghost ac-btn-xs"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <i className="fas fa-upload" /> Import
+                </button>
+                <button
+                  type="button"
+                  className="ac-btn ac-btn-ghost ac-btn-xs"
+                  onClick={handleExportJson}
+                >
+                  <i className="fas fa-download" /> JSON
+                </button>
+                {confirmReset ? (
+                  <>
+                    <button
+                      type="button"
+                      className="ac-btn ac-btn-danger ac-btn-xs"
+                      onClick={() => {
+                        onResetChannels();
+                        setConfirmReset(false);
+                        resetForm();
+                        setFeedback({ kind: 'success', text: 'Reset to default channel list.' });
+                      }}
+                    >
+                      Confirm Reset
+                    </button>
+                    <button
+                      type="button"
+                      className="ac-btn ac-btn-ghost ac-btn-xs"
+                      onClick={() => setConfirmReset(false)}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="ac-btn ac-btn-ghost ac-btn-xs"
+                    onClick={() => setConfirmReset(true)}
+                  >
+                    <i className="fas fa-undo" /> Reset
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="ac-list-filters">
+              <div className="ac-list-search">
+                <i className="fas fa-search" aria-hidden="true" />
+                <input
+                  type="text"
+                  placeholder="Search by name, #, or category..."
+                  value={listSearch}
+                  onChange={(e) => setListSearch(e.target.value)}
+                />
+                {listSearch && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setListSearch('')}
+                  >
+                    <i className="fas fa-times" />
+                  </button>
+                )}
+              </div>
+              <div className="ac-type-filters">
+                {(['all', 'hls', 'dash', 'embed'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={`ac-filter-btn${typeFilter === t ? ' active' : ''}`}
+                    onClick={() => setTypeFilter(t)}
+                  >
+                    {t === 'all' ? 'All' : t.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="ac-channel-rows">
+              {filteredRows.length === 0 ? (
+                <div className="ac-empty-list">No matching channels found.</div>
+              ) : (
+                filteredRows.map(({ channel, index, channelNumber, types }) => (
+                  <div
+                    key={`${index}-${channel.name}`}
+                    className={`ac-row${editingIndex === index ? ' editing' : ''}`}
+                  >
+                    <div className="ac-row-num">{channelNumber}</div>
+                    <div className="ac-row-thumb">
+                      <ChannelThumb
+                        channel={channel}
+                        fallbackClassName="ac-row-fallback"
+                        loading="lazy"
+                        width={48}
+                        height={48}
+                      />
+                    </div>
+                    <div className="ac-row-info">
+                      <div className="ac-row-name">{channel.name}</div>
+                      <div className="ac-row-meta">
+                        {normalizeCategoriesList(channel.category)[0] || channel.description || 'General'}
+                        {' · '}
+                        {channel.sources.length} {channel.sources.length === 1 ? 'server' : 'servers'}
+                        {types.map((t) => (
+                          <span key={t} className={`ac-type-badge ac-type-${t}`}>
+                            {t.toUpperCase()}
+                          </span>
+                        ))}
+                        {channel.sources.some((s) => s.drm?.kid && s.drm?.key) && (
+                          <span className="ac-type-badge ac-type-drm">DRM</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="ac-row-actions">
+                      <button
+                        type="button"
+                        className="ac-icon-btn"
+                        title="Preview stream"
+                        aria-label={`Preview ${channel.name}`}
+                        onClick={() =>
+                          setPreviewState({
+                            source: channel.sources[0] || null,
+                            channelName: channel.name,
+                          })
+                        }
+                      >
+                        <i className="fas fa-play" />
+                      </button>
+                      <button
+                        type="button"
+                        className="ac-icon-btn"
+                        title="Watch in player"
+                        aria-label={`Watch ${channel.name}`}
+                        onClick={() => onPlayChannelInPlayer(channel)}
+                      >
+                        <i className="fas fa-external-link-alt" />
+                      </button>
+                      <button
+                        type="button"
+                        className="ac-icon-btn"
+                        title="Edit channel"
+                        aria-label={`Edit ${channel.name}`}
+                        onClick={() => handleEdit(index)}
+                      >
+                        <i className="fas fa-pen" />
+                      </button>
+                      <button
+                        type="button"
+                        className="ac-icon-btn"
+                        title="Move up"
+                        aria-label={`Move ${channel.name} up`}
+                        disabled={index === 0}
+                        onClick={() => handleMove(index, -1)}
+                      >
+                        <i className="fas fa-arrow-up" />
+                      </button>
+                      <button
+                        type="button"
+                        className="ac-icon-btn"
+                        title="Move down"
+                        aria-label={`Move ${channel.name} down`}
+                        disabled={index === channels.length - 1}
+                        onClick={() => handleMove(index, 1)}
+                      >
+                        <i className="fas fa-arrow-down" />
+                      </button>
+                      {confirmDeleteIdx === index ? (
+                        <button
+                          type="button"
+                          className="ac-btn ac-btn-danger ac-btn-xs"
+                          onClick={() => handleDelete(index)}
+                        >
+                          Delete
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ac-icon-btn ac-icon-danger"
+                          title="Delete channel"
+                          aria-label={`Delete ${channel.name}`}
+                          onClick={() => setConfirmDeleteIdx(index)}
+                        >
+                          <i className="fas fa-trash" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  );
+}

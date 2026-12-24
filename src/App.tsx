@@ -1,14 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AddChannelPage } from './components/AddChannelPage';
 import { ChannelSidebar } from './components/ChannelSidebar';
 import { VideoPlayer, type VideoPlayerHandle } from './components/VideoPlayer';
 import { getChannelNumber, matchesCategory } from './data/categories';
-import { channels } from './data/channels';
+import { channels as defaultChannels } from './data/channels';
 import {
   clearAllTvFocusClasses,
   isTvBackKey,
   useSmartTvRemote,
 } from './hooks/useSmartTvRemote';
 import type { Channel, NumberedChannel } from './types';
+import {
+  loadChannelsFromBestStore,
+  resetChannelsToDefault,
+  saveChannelsToBestStore,
+  type StorageBackend,
+} from './utils/channelStore';
+
+function isAddChannelPathname(pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase();
+  return clean === '/addchannel';
+}
 
 function matchesSearchQuery(entry: NumberedChannel, query: string): boolean {
   if (!query) return true;
@@ -33,21 +45,86 @@ export default function App() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const protectionTimerRef = useRef<number | null>(null);
 
+  const [isAddChannelRoute, setIsAddChannelRoute] = useState(() =>
+    typeof window !== 'undefined' ? isAddChannelPathname(window.location.pathname) : false,
+  );
+  const [channelList, setChannelList] = useState<Channel[]>(() => defaultChannels);
+  const [storageBackend, setStorageBackend] = useState<StorageBackend>('local');
+
   const [currentCategory, setCurrentCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [currentChannel, setCurrentChannel] = useState<Channel | null>(() => channels[0] ?? null);
+  const [currentChannel, setCurrentChannel] = useState<Channel | null>(() => defaultChannels[0] ?? null);
   const [isAutoFailoverLoad, setIsAutoFailoverLoad] = useState(false);
   const [channelLoadSeq, setChannelLoadSeq] = useState(0);
   const [showProtection, setShowProtection] = useState(false);
 
+  // Sync browser back/forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      setIsAddChannelRoute(isAddChannelPathname(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Load saved channels from localhost server (/api/channels) or browser localStorage
+  useEffect(() => {
+    let cancelled = false;
+    loadChannelsFromBestStore().then(({ channels: loaded, backend }) => {
+      if (cancelled) return;
+      setStorageBackend(backend);
+      setChannelList(loaded);
+      setCurrentChannel((prev) => {
+        if (!prev) return loaded[0] ?? null;
+        return loaded.includes(prev) ? prev : loaded[0] ?? null;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const navigateTo = useCallback((path: string) => {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    setIsAddChannelRoute(isAddChannelPathname(path));
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const handleSaveChannels = useCallback(
+    async (next: Channel[]) => {
+      const result = await saveChannelsToBestStore(next, storageBackend === 'server');
+      if (result.ok) {
+        setStorageBackend(result.backend);
+        setChannelList(next);
+        setCurrentChannel((prev) => {
+          if (!prev) return next[0] ?? null;
+          return next.includes(prev) ? prev : next[0] ?? null;
+        });
+      }
+      return result;
+    },
+    [storageBackend],
+  );
+
+  const handleResetChannels = useCallback(() => {
+    const restored = resetChannelsToDefault();
+    setChannelList(restored);
+    setCurrentChannel(restored[0] ?? null);
+    if (storageBackend === 'server') {
+      saveChannelsToBestStore(restored, true).catch(() => {});
+    }
+  }, [storageBackend]);
+
   const allNumberedChannels = useMemo<NumberedChannel[]>(
     () =>
-      channels.map((channel, index) => ({
+      channelList.map((channel, index) => ({
         channel,
         channelNumber: getChannelNumber(channel, index),
         fullIndex: index,
       })),
-    [],
+    [channelList],
   );
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
@@ -80,6 +157,16 @@ export default function App() {
       selectChannel(channel, false);
     },
     [selectChannel],
+  );
+
+  const handlePlayFromDashboard = useCallback(
+    (channel: Channel) => {
+      setCurrentCategory('all');
+      setSearchQuery('');
+      selectChannel(channel, false);
+      navigateTo('/');
+    },
+    [navigateTo, selectChannel],
   );
 
   const handlePrevChannel = useCallback(() => {
@@ -176,10 +263,15 @@ export default function App() {
     onTuneChannel: handleTuneChannel,
     onPrevChannel: handlePrevChannel,
     onNextChannel: handleNextChannel,
+    enabled: !isAddChannelRoute,
   });
 
-  // Protection overlay & anti-inspect listeners matching original app
+  // Protection overlay & anti-inspect listeners (disabled on /addchannel so paste/edit work freely)
   useEffect(() => {
+    if (isAddChannelRoute) {
+      setShowProtection(false);
+      return;
+    }
     const showProtectionWarning = () => {
       setShowProtection(true);
       if (protectionTimerRef.current !== null) {
@@ -241,7 +333,20 @@ export default function App() {
       document.removeEventListener('selectstart', onSelectStart);
       document.removeEventListener('dragstart', onDragStart);
     };
-  }, []);
+  }, [isAddChannelRoute]);
+
+  if (isAddChannelRoute) {
+    return (
+      <AddChannelPage
+        channels={channelList}
+        backend={storageBackend}
+        onSaveChannels={handleSaveChannels}
+        onResetChannels={handleResetChannels}
+        onBackToPlayer={() => navigateTo('/')}
+        onPlayChannelInPlayer={handlePlayFromDashboard}
+      />
+    );
+  }
 
   return (
     <>

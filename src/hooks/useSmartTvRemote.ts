@@ -14,6 +14,7 @@ interface UseSmartTvRemoteOptions {
   onTuneChannel: (entry: NumberedChannel) => void;
   onPrevChannel: () => void;
   onNextChannel: () => void;
+  enabled?: boolean;
 }
 
 export function clearAllTvFocusClasses(): void {
@@ -67,6 +68,7 @@ export function useSmartTvRemote({
   onTuneChannel,
   onPrevChannel,
   onNextChannel,
+  enabled = true,
 }: UseSmartTvRemoteOptions): void {
   const lastTvFocusedRef = useRef<HTMLElement | null>(null);
   const channelDialBufferRef = useRef('');
@@ -87,6 +89,7 @@ export function useSmartTvRemote({
   onNextChannelRef.current = onNextChannel;
 
   useEffect(() => {
+    if (!enabled) return;
     const clearTvFocusClass = () => {
       if (lastTvFocusedRef.current) {
         lastTvFocusedRef.current.classList.remove('tv-focused');
@@ -527,5 +530,5 @@ export function useSmartTvRemote({
       window.removeEventListener('touchstart', clearTvFocusClass);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [playerRef, searchInputRef]);
+  }, [enabled, playerRef, searchInputRef]);
 }
