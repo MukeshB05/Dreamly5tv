@@ -3,8 +3,8 @@ import { CATEGORIES, getChannelNumber } from '../data/categories';
 import type { Channel, ChannelSource } from '../types';
 import {
   downloadTextFile,
-  formatChannelsAsTypeScript,
   sanitizeChannelList,
+  saveChannelsTsToServer,
   type StorageBackend,
 } from '../utils/channelStore';
 import {
@@ -97,6 +97,7 @@ export function AddChannelPage({
 
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSavingTs, setIsSavingTs] = useState(false);
 
   const [listSearch, setListSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | StreamType>('all');
@@ -333,11 +334,14 @@ export function AddChannelPage({
     setFeedback({ kind: 'success', text: 'Downloaded channels.json.' });
   };
 
-  const handleExportTs = () => {
-    downloadTextFile('channels.ts', formatChannelsAsTypeScript(channels), 'text/typescript');
+  const handleSaveChannelsTs = async () => {
+    setFeedback(null);
+    setIsSavingTs(true);
+    const result = await saveChannelsTsToServer(channels);
+    setIsSavingTs(false);
     setFeedback({
-      kind: 'success',
-      text: 'Downloaded channels.ts (replace src/data/channels.ts and redeploy).',
+      kind: result.ok ? 'success' : 'error',
+      text: result.message,
     });
   };
 
@@ -352,13 +356,18 @@ export function AddChannelPage({
             <h1>Add Channel Dashboard</h1>
             <p className="ac-subtitle">
               Manage HLS, DASH (ClearKey DRM), and Embed channels ·{' '}
-              {backend === 'server' ? 'Connected to localhost server' : 'Browser storage + Export'}
+              {backend === 'server' ? 'Connected to localhost server' : 'Browser storage'}
             </p>
           </div>
         </div>
         <div className="ac-header-actions">
-          <button type="button" className="ac-btn ac-btn-ghost" onClick={handleExportTs}>
-            <i className="fas fa-file-code" /> Export channels.ts
+          <button
+            type="button"
+            className="ac-btn ac-btn-ghost"
+            onClick={handleSaveChannelsTs}
+            disabled={isSavingTs}
+          >
+            <i className="fas fa-save" /> {isSavingTs ? 'Saving...' : 'Save channels.ts'}
           </button>
           <button type="button" className="ac-btn ac-btn-primary" onClick={onBackToPlayer}>
             <i className="fas fa-arrow-left" /> Back to Player

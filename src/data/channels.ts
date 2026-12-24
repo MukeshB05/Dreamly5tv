@@ -2957,13 +2957,13 @@ export const channels: Channel[] = [
     "sources": [
       {
         "name": "Server 1",
-        "type": "embed",
-        "url": "https://yt-live-worker.mhub2305.workers.dev/?channel=@Sunnewstamil"
+        "url": "https://yt-live-worker.mhub2305.workers.dev/?channel=@Sunnewstamil",
+        "type": "embed"
       },
       {
         "name": "Server 2",
-        "type": "embed",
-        "url": "https://www.youtube.com/embed/live_stream?channel=UCYlh4lH762HvHt6mmiecyWQ&autoplay=1&mute=1&playsinline=1&rel=0&modestbranding=1"
+        "url": "https://www.youtube.com/embed/live_stream?channel=UCYlh4lH762HvHt6mmiecyWQ&autoplay=1&mute=1&playsinline=1&rel=0&modestbranding=1",
+        "type": "embed"
       }
     ],
     "img": "/image/logos/17e144f90b2c.webp",
