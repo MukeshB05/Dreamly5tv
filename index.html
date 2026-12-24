@@ -919,15 +919,25 @@
         .sidebar-header {
             display: flex;
             justify-content: space-between;
-            align-items: flex-start;
-            gap: 12px;
-            margin-bottom: 12px;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 6px;
+        }
+
+        .sidebar-header-left {
+            flex: 1 1 auto;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
         }
 
         .channel-count {
-            font-size: 14px;
+            font-size: 12px;
             color: var(--text-secondary);
-            margin-top: 5px;
+            margin-top: 0;
+            line-height: 1.2;
+            padding-left: 2px;
         }
 
         .section-title {
@@ -938,25 +948,129 @@
 
         .search-box {
             position: relative;
-            margin-bottom: 0px;
+            display: flex;
+            align-items: center;
+            width: 100%;
+            max-width: 220px;
+            margin-bottom: 0;
         }
 
         .search-box input {
             width: 100%;
-            padding: 12px 15px 12px 40px;
-            border: 1px solid white;
+            height: 34px;
+            padding: 0 30px 0 32px;
+            border: 1px solid rgba(255, 255, 255, 0.28);
             border-radius: 8px;
-            background: rgba(19,19,38);
+            background: rgba(19, 19, 38, 0.95);
             color: var(--text-color);
+            font-size: 13px;
+            outline: none;
+            transition: border-color 0.18s ease, box-shadow 0.18s ease;
+            -webkit-user-select: text;
+            user-select: text;
+        }
+
+        .search-box input::placeholder {
+            color: rgba(255, 255, 255, 0.5);
+        }
+
+        .search-box input:focus {
+            border-color: var(--primary-color);
+            box-shadow: 0 0 0 2px rgba(229, 9, 20, 0.22);
+        }
+
+        .search-icon-btn,
+        .search-clear-btn {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 26px;
+            height: 26px;
+            border: none;
+            background: transparent;
+            color: var(--text-secondary);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            border-radius: 6px;
+            font-size: 12px;
+            z-index: 2;
+            transition: color 0.16s ease, background 0.16s ease;
+        }
+
+        .search-icon-btn {
+            left: 3px;
+        }
+
+        .search-clear-btn {
+            right: 3px;
+            display: none;
+        }
+
+        .search-clear-btn.visible {
+            display: inline-flex;
+        }
+
+        .search-icon-btn:hover,
+        .search-clear-btn:hover {
+            color: #fff;
+            background: rgba(255, 255, 255, 0.1);
+        }
+
+        .search-icon-btn:focus-visible,
+        .search-clear-btn:focus-visible {
+            outline: 2px solid var(--primary-color);
+            outline-offset: 1px;
+        }
+
+        .no-channels-found {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            padding: 28px 16px;
+            text-align: center;
+            color: var(--text-secondary);
             font-size: 14px;
         }
 
-        .search-box i {
-            position: absolute;
-            left: 15px;
-            top: 50%;
-            transform: translateY(-50%);
-            color: var(--text-secondary);
+        .no-channels-found.visible {
+            display: flex;
+        }
+
+        .no-channels-found i {
+            font-size: 24px;
+            opacity: 0.55;
+        }
+
+        .no-channels-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            justify-content: center;
+        }
+
+        .no-channels-btn {
+            padding: 8px 14px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            background: rgba(255, 255, 255, 0.08);
+            color: #fff;
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.16s ease;
+        }
+
+        .no-channels-btn:hover {
+            background: rgba(255, 255, 255, 0.16);
+        }
+
+        .no-channels-btn-primary {
+            background: var(--primary-gradient);
+            border-color: transparent;
         }
 
         .channel-list {
@@ -1043,22 +1157,21 @@
 
         .tplay-logo {
             display: flex;
-            align-items: flex-start;
+            align-items: center;
+            justify-content: flex-end;
             gap: 0;
             flex-shrink: 0;
-            top: 0;
             font-weight: bold;
             font-size: 18px;
-            margin-bottom: 0px;
+            margin-bottom: 0;
             color: var(--text-color);
         }
 
         .tplay-logo img {
-            height: 52px;
+            height: 48px;
             width: auto;
-            max-width: 170px;
+            max-width: 145px;
             object-fit: contain;
-            top: 0;
             border-radius: 0;
             margin-bottom: 0;
         }
@@ -1112,14 +1225,14 @@
         }
 
         @media (max-width: 1200px) {
-            .main-content { flex-direction: column; }
-            .player-section { max-width: 100%; position: sticky; top: 0; z-index: 100; background: var(--dark-bg); padding-bottom: 0; }
-            .channels-sidebar { width: 100%; max-width: none; height: auto; position: relative; top: 0; border-radius: 16px; margin: 4px 0 10px; padding: 10px 16px 20px; }
+            .main-content { flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+            .player-section { flex: 0 0 auto; max-width: 100%; position: sticky; top: 0; z-index: 100; background: var(--dark-bg); padding-bottom: 0; }
+            .channels-sidebar { flex: 1 0 auto; width: 100%; max-width: none; height: auto; position: relative; top: 0; border-left: 0; border-top: 1px solid rgba(255, 255, 255, 0.06); border-radius: 0; margin: 0; padding: 10px 14px 20px; }
         }
 
         @media (max-width: 992px) {
             .channel-list { grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 12px; }
-            .category-bar { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 10px; }
+            .category-bar { flex-wrap: nowrap; overflow-x: auto; padding: 12px 0; }
             .category-bar button { flex-shrink: 0; }
         }
 
@@ -1144,13 +1257,21 @@
             .np-btn { width: 34px; height: 34px; padding: 0; justify-content: center; }
             .channel-list { grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 10px; }
             .channel-item { padding: 8px; }
+            .category-bar button { padding: 7px 14px; font-size: 12px; }
         }
 
         @media (max-width: 576px) {
+            .controls { padding: 14px 8px 8px; gap: 4px; }
+            .controls-row { gap: 6px; }
+            .controls-left, .controls-right { gap: 4px; }
+            .control-btn, .mute-btn, .nav-btn { width: 30px; height: 30px; font-size: 11px; }
+            #playPauseBtn { width: 32px; height: 32px; font-size: 12px; }
+            .zoom-btn { min-width: 34px; padding: 0 6px; font-size: 10px; gap: 3px; }
+            .source-select, .quality-select, .audio-select { height: 28px; max-width: 78px; font-size: 10px; padding: 0 5px; }
             .volume-slider { display: none; }
             .section-title { font-size: 16px; }
             .tplay-logo { font-size: 14px; }
-            .tplay-logo img { height: 44px; width: auto; }
+            .tplay-logo img { height: 40px; max-width: 112px; width: auto; }
             .channel-count { font-size: 12px; }
             .channel-list { grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 8px; }
         }
@@ -1258,6 +1379,7 @@
             box-shadow: 0 0 14px rgba(229,9,20,.2);
         }
         .channel-item-img {
+            position: relative;
             width: 100%;
             height: auto;
             aspect-ratio: 1.08 / 1;
@@ -1269,6 +1391,28 @@
             justify-content: center;
             background: #fff;
             box-sizing: border-box;
+        }
+        .channel-item-number {
+            position: absolute;
+            top: 4px;
+            left: 4px;
+            min-width: 18px;
+            padding: 1px 4px;
+            border-radius: 5px;
+            background: rgba(15, 15, 19, 0.82);
+            color: #fff;
+            font-size: 9px;
+            font-weight: 700;
+            line-height: 1.3;
+            letter-spacing: 0.02em;
+            font-variant-numeric: tabular-nums;
+            text-align: center;
+            pointer-events: none;
+            z-index: 2;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+        }
+        .channel-item.active .channel-item-number {
+            background: var(--primary-color);
         }
         .channel-item-img img {
             display: block;
@@ -1310,6 +1454,7 @@
             .channel-item { padding: 8px; gap: 10px; border-radius: 20px; }
             .channel-item-name { font-size: clamp(12px, 3.5vw, 20px); min-height: 2.4em; }
             .channel-item-img { border-radius: 14px; }
+            .channel-item-number { top: 3px; left: 3px; font-size: 8px; min-width: 15px; padding: 1px 3px; border-radius: 4px; }
         }
         @media (min-width: 601px) and (max-width: 900px) {
             .channel-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1449,18 +1594,17 @@
 
         <aside class="channels-sidebar">
             <div class="sidebar-header">
-                <div>
-                    <h2 class="section-title">Dreamly5 LIVE TV</h2>
+                <div class="sidebar-header-left">
+                    <div class="search-box" role="search">
+                        <button type="button" class="search-icon-btn" id="searchBtn" title="Search channels" aria-label="Search channels"><i class="fas fa-search"></i></button>
+                        <input type="text" placeholder="Search channel..." id="channelSearch" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search channels">
+                        <button type="button" class="search-clear-btn" id="clearSearchBtn" title="Clear search" aria-label="Clear search"><i class="fas fa-times"></i></button>
+                    </div>
                     <div class="channel-count" id="channelCount">0 channels</div>
                 </div>
                 <div class="tplay-logo">
                     <img src="image/dreamly5-logo.webp" alt="Dreamly5 LIVE TV logo" decoding="async" fetchpriority="high">
                 </div>
-            </div>
-
-            <div class="search-box">
-                <i class="fas fa-search"></i>
-                <input type="text" placeholder="Search channels..." id="channelSearch">
             </div>
 
             <div class="category-bar">
@@ -1496,6 +1640,14 @@
             </div>
 
             <div class="channel-list" id="channelList"></div>
+            <div class="no-channels-found" id="noChannelsFound">
+                <i class="fas fa-search" aria-hidden="true"></i>
+                <div id="noChannelsText">No channels found</div>
+                <div class="no-channels-actions">
+                    <button type="button" class="no-channels-btn no-channels-btn-primary" id="emptyClearSearchBtn" onclick="clearChannelSearch()">Clear search</button>
+                    <button type="button" class="no-channels-btn" id="emptySearchAllBtn" onclick="searchAllChannels()">Search all categories</button>
+                </div>
+            </div>
         </aside>
     </div>
 
@@ -2413,29 +2565,95 @@
             loadChannels();
         }
 
+        function updateSearchClearButton() {
+            const clearBtn = document.getElementById('clearSearchBtn');
+            if (clearBtn) {
+                clearBtn.classList.toggle('visible', !!(channelSearch && channelSearch.value.length > 0));
+            }
+        }
+
+        function clearChannelSearch() {
+            if (channelSearch) {
+                channelSearch.value = "";
+                filterChannels();
+                channelSearch.focus();
+            }
+        }
+
+        function searchAllChannels() {
+            const allBtn = document.querySelector('.category-bar button');
+            document.querySelectorAll('.category-bar button').forEach(btn => btn.classList.remove('active'));
+            if (allBtn) allBtn.classList.add('active');
+            currentCategory = 'all';
+            loadChannels();
+        }
+
+        function runChannelSearch() {
+            if (!channelSearch) return;
+            const raw = (channelSearch.value || "").trim();
+            if (!raw) {
+                channelSearch.focus();
+                filterChannels();
+                return;
+            }
+            const count = filterChannels();
+            if (count === 0 && currentCategory !== 'all') {
+                searchAllChannels();
+            }
+            channelSearch.blur();
+        }
+
         function filterChannels() {
-            const searchTerm = (channelSearch.value || "").trim().toLowerCase();
+            const rawValue = (channelSearch && channelSearch.value) ? channelSearch.value : "";
+            const searchTerm = rawValue.trim().toLowerCase();
+            updateSearchClearButton();
             let visibleCount = 0;
             document.querySelectorAll(".channel-item").forEach(item => {
-                const name = (item.title || item.textContent || "").toLowerCase();
-                const matches = name.includes(searchTerm);
+                const haystack = (item.dataset.searchText || item.title || item.textContent || "").toLowerCase();
+                const chNum = (item.dataset.channelNumber || "").toLowerCase();
+                const matches = !searchTerm || haystack.includes(searchTerm) || (chNum && chNum.includes(searchTerm));
                 item.style.display = matches ? "flex" : "none";
                 if (matches) visibleCount++;
             });
             channelCount.textContent = formatChannelCount(visibleCount);
+
+            const noFoundEl = document.getElementById('noChannelsFound');
+            const noFoundText = document.getElementById('noChannelsText');
+            const emptyAllBtn = document.getElementById('emptySearchAllBtn');
+            const emptyClearBtn = document.getElementById('emptyClearSearchBtn');
+            if (noFoundEl) {
+                const showEmpty = visibleCount === 0;
+                noFoundEl.classList.toggle('visible', showEmpty);
+                if (noFoundText) {
+                    noFoundText.textContent = searchTerm
+                        ? `No channels found for "${rawValue.trim()}"`
+                        : 'No channels in this category';
+                }
+                if (emptyClearBtn) emptyClearBtn.style.display = searchTerm ? 'inline-block' : 'none';
+                if (emptyAllBtn) emptyAllBtn.style.display = currentCategory !== 'all' ? 'inline-block' : 'none';
+            }
+            return visibleCount;
         }
 
         const channelItemCache = new Map();
 
-        function createChannelItemElement(channel, orderIndex) {
+        function createChannelItemElement(channel, orderIndex, channelNumber) {
             const channelItem = document.createElement("button");
             channelItem.type = "button";
             channelItem.className = "channel-item";
+            channelItem.dataset.channelNumber = String(channelNumber);
+            const cats = Array.isArray(channel.category) ? channel.category.join(" ") : (channel.category || "");
+            channelItem.dataset.searchText = `${channel.name || ""} ${cats} ${channel.description || ""}`.toLowerCase();
             channelItem.title = channel.name || "Unknown channel";
-            channelItem.setAttribute("aria-label", channel.name || "Unknown channel");
+            channelItem.setAttribute("aria-label", `${channelNumber}. ${channel.name || "Unknown channel"}`);
 
             const imageWrap = document.createElement("span");
             imageWrap.className = "channel-item-img";
+
+            const numBadge = document.createElement("span");
+            numBadge.className = "channel-item-number";
+            numBadge.textContent = String(channelNumber);
+            imageWrap.appendChild(numBadge);
 
             const img = document.createElement("img");
             img.alt = channel.name || "Channel logo";
@@ -2503,9 +2721,13 @@
 
             const fragment = document.createDocumentFragment();
             filteredChannels.forEach((channel, index) => {
+                const fullIndex = allChannels.indexOf(channel);
+                const channelNumber = (typeof channel.number === "number" || (typeof channel.number === "string" && channel.number.trim()))
+                    ? String(channel.number).trim()
+                    : String((fullIndex >= 0 ? fullIndex : index) + 1);
                 let channelItem = channelItemCache.get(channel);
                 if (!channelItem) {
-                    channelItem = createChannelItemElement(channel, index);
+                    channelItem = createChannelItemElement(channel, index, channelNumber);
                     channelItemCache.set(channel, channelItem);
                 }
                 channelItem.classList.toggle("active", channel === currentChannel);
@@ -2685,6 +2907,20 @@
             video.addEventListener("waiting", function() { if (!isEmbedActive() && clickToPlay.style.display !== "flex") loadingOverlay.style.display = "flex"; });
             video.addEventListener("playing", function() { loadingOverlay.style.display = "none"; errorMessage.style.display = "none"; setLiveBadge(true); if (isInFullscreen()) showControlsTemporarily(CONTROLS_AUTO_HIDE_MS); });
             channelSearch.addEventListener("input", filterChannels);
+            channelSearch.addEventListener("keydown", function(e) {
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    runChannelSearch();
+                } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    clearChannelSearch();
+                    channelSearch.blur();
+                }
+            });
+            const searchBtn = document.getElementById("searchBtn");
+            if (searchBtn) searchBtn.addEventListener("click", runChannelSearch);
+            const clearSearchBtn = document.getElementById("clearSearchBtn");
+            if (clearSearchBtn) clearSearchBtn.addEventListener("click", clearChannelSearch);
             sourceMenu.addEventListener("change", function() { const idx = parseInt(this.value, 10); if (!Number.isNaN(idx)) loadSource(idx); });
             applyZoomMode();
             loadChannels();
