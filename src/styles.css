@@ -634,17 +634,25 @@
         .video-container:-webkit-full-screen.embed-mode .controls,
         .video-container:-moz-full-screen.embed-mode .controls,
         .video-container.landscape-fs.embed-mode .controls {
-            top: 0;
-            bottom: auto;
-            background: linear-gradient(to bottom, rgba(0, 0, 0, 0.86) 0%, transparent 100%);
-            padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left));
+            position: absolute !important;
+            top: auto !important;
+            bottom: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 0%, transparent 100%);
+            padding: 16px max(16px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+            z-index: 25 !important;
         }
 
         .video-container.embed-mode .player-stage.landscape-rotated .controls {
-            top: 0;
-            bottom: auto;
-            background: linear-gradient(to bottom, rgba(0, 0, 0, 0.86) 0%, transparent 100%);
-            padding: max(10px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) 24px max(16px, env(safe-area-inset-top));
+            position: absolute !important;
+            top: auto !important;
+            bottom: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 0%, transparent 100%);
+            padding: 16px max(16px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-top));
+            z-index: 25 !important;
         }
 
         .video-container button,
@@ -1606,12 +1614,15 @@
         .video-container.embed-mode #audioMenu,
         .video-container.embed-mode #zoomBtn,
         .video-container.embed-mode #pipBtn { display: none !important; }
-        /* move our bar to the top so it does not cover YouTube's own controls */
+        /* keep embed control bar pinned cleanly at the bottom above the iframe */
         .video-container.embed-mode .controls {
-            top: 0;
-            bottom: auto;
-            background: linear-gradient(to bottom, rgba(0, 0, 0, 0.85) 0%, transparent 100%);
-            padding: 10px 16px 24px;
+            top: auto;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 0%, transparent 100%);
+            padding: 18px 16px 10px;
+            z-index: 10;
         }
         .video-container.embed-mode #reloadBtn { display: inline-flex !important; }
 

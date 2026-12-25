@@ -53,6 +53,55 @@ export function getPrimarySourceTypes(channel: Channel): StreamType[] {
   return Array.from(set);
 }
 
+export function isYouTubeEmbedUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host.includes('youtube.com') || host.includes('youtube-nocookie.com');
+  } catch {
+    return false;
+  }
+}
+
+export function ensureUnmutedEmbedUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !isSafeHttpUrl(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    const params = parsed.searchParams;
+
+    if (host.includes('youtube.com') || host.includes('youtube-nocookie.com')) {
+      params.set('mute', '0');
+      if (!params.has('enablejsapi')) params.set('enablejsapi', '1');
+      if (typeof window !== 'undefined' && window.location?.origin) {
+        params.set('origin', window.location.origin);
+      }
+      return parsed.toString();
+    }
+    if (host.includes('dailymotion.com')) {
+      params.set('mute', 'false');
+      return parsed.toString();
+    }
+    if (host.includes('twitch.tv')) {
+      params.set('muted', 'false');
+      return parsed.toString();
+    }
+    if (host.includes('yt-live-worker') || (host.includes('workers.dev') && params.has('channel'))) {
+      params.set('mute', '0');
+      return parsed.toString();
+    }
+    if (params.get('mute') === '1' || params.get('mute') === 'true') {
+      params.set('mute', '0');
+    }
+    if (params.get('muted') === '1' || params.get('muted') === 'true') {
+      params.set('muted', 'false');
+    }
+    return parsed.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
 export function normalizeSource(raw: Partial<ChannelSource>, index: number): ChannelSource | null {
   const url = typeof raw.url === 'string' ? raw.url.trim() : '';
   if (!url || (!isSafeHttpUrl(url) && !isEncryptedUrl(url))) return null;

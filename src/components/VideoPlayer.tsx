@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { formatChannelMeta } from '../data/categories';
 import type { Channel, ChannelSource, FitMode, SelectOption } from '../types';
+import { ensureUnmutedEmbedUrl, isYouTubeEmbedUrl } from '../utils/channelValidation';
 import { decryptStreamUrl } from '../utils/urlCrypto';
 import { ChannelThumb } from './ChannelThumb';
 import { StaticOverlay } from './StaticOverlay';
@@ -654,7 +655,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
         if (source.type === 'embed') {
           setEmbedToken(token);
-          setEmbedUrl(streamUrl);
+          setEmbedUrl(ensureUnmutedEmbedUrl(streamUrl));
           return;
         }
 
@@ -1187,7 +1188,25 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
               allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
               allowFullScreen
               referrerPolicy="strict-origin-when-cross-origin"
-              onLoad={() => markPlaying(embedToken)}
+              onLoad={(e) => {
+                markPlaying(embedToken);
+                if (isYouTubeEmbedUrl(embedUrl)) {
+                  const win = e.currentTarget.contentWindow;
+                  if (win) {
+                    const targetOrigin = new URL(embedUrl).origin;
+                    const sendCmd = (func: string, args: unknown = '') => {
+                      try {
+                        win.postMessage(JSON.stringify({ event: 'command', func, args }), targetOrigin);
+                      } catch {
+                        // ignore cross-origin postMessage restrictions
+                      }
+                    };
+                    sendCmd('unMute');
+                    sendCmd('setVolume', [100]);
+                    sendCmd('playVideo');
+                  }
+                }
+              }}
               onError={() => failSource(embedToken, 'embed load error')}
             />
           )}

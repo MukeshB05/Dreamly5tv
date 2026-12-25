@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChannelSource } from '../types';
-import { detectStreamType, isSafeHttpUrl } from '../utils/channelValidation';
+import { detectStreamType, ensureUnmutedEmbedUrl, isSafeHttpUrl } from '../utils/channelValidation';
 import { decryptStreamUrl, isEncryptedUrl } from '../utils/urlCrypto';
 
 interface StreamPreviewPlayerProps {
@@ -79,7 +79,7 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
       }
 
       if (type === 'embed') {
-        setResolvedUrl(url);
+        setResolvedUrl(ensureUnmutedEmbedUrl(url));
         setStatusMessage('Loading embed player...');
         return;
       }
