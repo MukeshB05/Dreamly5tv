@@ -5,9 +5,22 @@ import path from 'path';
 export const ENCRYPTED_URL_PREFIX = 'enc:v1:';
 const SEED_PARTS = ['Dr3am', 'ly5', '-Str3', 'am-v1', '-Key!'];
 
-function getStreamCryptoKey() {
-  const seed = (process.env.VITE_STREAM_KEY || '').trim() || SEED_PARTS.join('');
-  return crypto.createHash('sha256').update(seed, 'utf8').digest();
+function getDefaultSeed() {
+  return SEED_PARTS.join('');
+}
+
+function getStreamCryptoKey(seed) {
+  const effectiveSeed = seed || (process.env.VITE_STREAM_KEY || '').trim() || getDefaultSeed();
+  return crypto.createHash('sha256').update(effectiveSeed, 'utf8').digest();
+}
+
+function getCandidateSeeds() {
+  const configured = (process.env.VITE_STREAM_KEY || '').trim();
+  const fallback = getDefaultSeed();
+  if (configured && configured !== fallback) {
+    return [configured, fallback];
+  }
+  return [fallback];
 }
 
 export function isEncryptedUrl(value) {
@@ -77,14 +90,23 @@ export function decryptStreamUrl(value) {
   }
   const ciphertext = combined.subarray(0, combined.length - 16);
   const authTag = combined.subarray(combined.length - 16);
-  const key = getStreamCryptoKey();
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-  decipher.setAuthTag(authTag);
-  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8').trim();
-  if (!isSafeHttpUrl(decrypted)) {
-    throw new Error('Decrypted stream URL must be http:// or https://.');
+
+  let lastError = null;
+  for (const seed of getCandidateSeeds()) {
+    try {
+      const key = getStreamCryptoKey(seed);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(authTag);
+      const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8').trim();
+      if (!isSafeHttpUrl(decrypted)) {
+        throw new Error('Decrypted stream URL must be http:// or https://.');
+      }
+      return decrypted;
+    } catch (err) {
+      lastError = err;
+    }
   }
-  return decrypted;
+  throw lastError || new Error('Failed to decrypt stream URL.');
 }
 
 export function isSafeImageSrc(value) {

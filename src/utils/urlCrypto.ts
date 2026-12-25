@@ -7,14 +7,29 @@ export const ENCRYPTED_URL_PREFIX = 'enc:v1:';
 // while a server-side proxy is required to hide live URLs from browser DevTools.
 const SEED_PARTS = ['Dr3am', 'ly5', '-Str3', 'am-v1', '-Key!'];
 
-let cachedKeyPromise: Promise<CryptoKey> | null = null;
+const cachedKeyPromises = new Map<string, Promise<CryptoKey>>();
 
-function getSeed(): string {
-  const configured =
-    typeof import.meta !== 'undefined' && import.meta.env?.VITE_STREAM_KEY
-      ? String(import.meta.env.VITE_STREAM_KEY).trim()
-      : '';
-  return configured || SEED_PARTS.join('');
+function getDefaultSeed(): string {
+  return SEED_PARTS.join('');
+}
+
+function getConfiguredSeed(): string {
+  return typeof import.meta !== 'undefined' && import.meta.env?.VITE_STREAM_KEY
+    ? String(import.meta.env.VITE_STREAM_KEY).trim()
+    : '';
+}
+
+function getPrimarySeed(): string {
+  return getConfiguredSeed() || getDefaultSeed();
+}
+
+function getCandidateSeeds(): string[] {
+  const configured = getConfiguredSeed();
+  const fallback = getDefaultSeed();
+  if (configured && configured !== fallback) {
+    return [configured, fallback];
+  }
+  return [fallback];
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -43,16 +58,18 @@ function getSubtleCrypto(): SubtleCrypto {
   return subtle;
 }
 
-async function getCryptoKey(): Promise<CryptoKey> {
-  if (!cachedKeyPromise) {
-    cachedKeyPromise = (async () => {
+function getCryptoKeyForSeed(seed: string): Promise<CryptoKey> {
+  let promise = cachedKeyPromises.get(seed);
+  if (!promise) {
+    promise = (async () => {
       const subtle = getSubtleCrypto();
-      const seedBytes = new TextEncoder().encode(getSeed());
+      const seedBytes = new TextEncoder().encode(seed);
       const hash = await subtle.digest('SHA-256', seedBytes);
       return subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
     })();
+    cachedKeyPromises.set(seed, promise);
   }
-  return cachedKeyPromise;
+  return promise;
 }
 
 export function isEncryptedUrl(value?: string | null): boolean {
@@ -74,7 +91,7 @@ export async function encryptStreamUrl(plainUrl: string): Promise<string> {
   }
 
   const subtle = getSubtleCrypto();
-  const key = await getCryptoKey();
+  const key = await getCryptoKeyForSeed(getPrimarySeed());
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const plaintext = new TextEncoder().encode(trimmed);
   const cipherBuffer = await subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
@@ -97,18 +114,29 @@ export async function decryptStreamUrl(value: string): Promise<string> {
   const ciphertext = base64UrlToBytes(body.slice(sep + 1));
 
   const subtle = getSubtleCrypto();
-  const key = await getCryptoKey();
-  const plainBuffer = await subtle.decrypt(
-    { name: 'AES-GCM', iv: iv as BufferSource },
-    key,
-    ciphertext as BufferSource,
-  );
-  const decoded = new TextDecoder().decode(plainBuffer).trim();
-  const parsed = new URL(decoded);
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('Decrypted stream URL must be http:// or https://.');
+  const seeds = getCandidateSeeds();
+  let lastError: unknown = null;
+
+  for (const seed of seeds) {
+    try {
+      const key = await getCryptoKeyForSeed(seed);
+      const plainBuffer = await subtle.decrypt(
+        { name: 'AES-GCM', iv: iv as BufferSource },
+        key,
+        ciphertext as BufferSource,
+      );
+      const decoded = new TextDecoder().decode(plainBuffer).trim();
+      const parsed = new URL(decoded);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('Decrypted stream URL must be http:// or https://.');
+      }
+      return decoded;
+    } catch (err) {
+      lastError = err;
+    }
   }
-  return decoded;
+
+  throw lastError instanceof Error ? lastError : new Error('Failed to decrypt stream URL.');
 }
 
 export async function decryptChannelSources(sources: ChannelSource[]): Promise<ChannelSource[]> {

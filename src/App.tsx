@@ -73,10 +73,15 @@ export default function App() {
     loadChannelsFromBestStore().then(({ channels: loaded, backend }) => {
       if (cancelled) return;
       setStorageBackend(backend);
+      if (JSON.stringify(defaultChannels) === JSON.stringify(loaded)) {
+        return;
+      }
       setChannelList(loaded);
       setCurrentChannel((prev) => {
         if (!prev) return loaded[0] ?? null;
-        return loaded.includes(prev) ? prev : loaded[0] ?? null;
+        if (loaded.includes(prev)) return prev;
+        const sameByName = loaded.find((c) => c.name === prev.name);
+        return sameByName ?? loaded[0] ?? null;
       });
     });
     return () => {

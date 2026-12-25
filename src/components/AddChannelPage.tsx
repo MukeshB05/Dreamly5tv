@@ -85,6 +85,7 @@ export function AddChannelPage({
 }: AddChannelPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const formTopRef = useRef<HTMLDivElement | null>(null);
+  const editSeqRef = useRef(0);
 
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [name, setName] = useState('');
@@ -149,6 +150,7 @@ export function AddChannelPage({
   }, [channels, listSearch, typeFilter]);
 
   const resetForm = () => {
+    editSeqRef.current += 1;
     setEditingIndex(null);
     setName('');
     setNumber('');
@@ -262,6 +264,7 @@ export function AddChannelPage({
   const handleEdit = async (idx: number) => {
     const ch = channels[idx];
     if (!ch) return;
+    const seq = ++editSeqRef.current;
     setEditingIndex(idx);
     setName(ch.name || '');
     setNumber(ch.number !== undefined ? String(ch.number) : '');
@@ -273,6 +276,7 @@ export function AddChannelPage({
     setImg(ch.img || '');
     setImgFallback(ch.imgFallback || '');
     const decryptedSources = await decryptChannelSources(ch.sources || []);
+    if (seq !== editSeqRef.current) return;
     setSources(channelToSourceDrafts({ ...ch, sources: decryptedSources }));
     setFeedback(null);
     setConfirmDeleteIdx(null);
