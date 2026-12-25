@@ -2140,6 +2140,25 @@
         .ac-type-dash { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; }
         .ac-type-embed { background: rgba(245, 158, 11, 0.22); color: #fcd34d; }
         .ac-type-drm { background: rgba(229, 9, 20, 0.25); color: #fca5a5; }
+        .ac-type-enc { background: rgba(139, 92, 246, 0.25); color: #ddd6fe; }
+        .ac-encrypt-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-secondary);
+            background: var(--card-bg);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 8px;
+            padding: 8px 12px;
+            cursor: pointer;
+            user-select: none;
+        }
+        .ac-encrypt-toggle input {
+            accent-color: var(--primary-color);
+            cursor: pointer;
+        }
         .ac-row-actions {
             display: flex;
             align-items: center;

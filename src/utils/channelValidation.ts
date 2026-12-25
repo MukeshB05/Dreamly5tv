@@ -1,4 +1,5 @@
 import type { Channel, ChannelSource } from '../types';
+import { isEncryptedUrl } from './urlCrypto';
 
 export type StreamType = 'hls' | 'dash' | 'embed';
 
@@ -54,13 +55,15 @@ export function getPrimarySourceTypes(channel: Channel): StreamType[] {
 
 export function normalizeSource(raw: Partial<ChannelSource>, index: number): ChannelSource | null {
   const url = typeof raw.url === 'string' ? raw.url.trim() : '';
-  if (!url || !isSafeHttpUrl(url)) return null;
+  if (!url || (!isSafeHttpUrl(url) && !isEncryptedUrl(url))) return null;
 
   const rawType = typeof raw.type === 'string' ? raw.type.trim().toLowerCase() : '';
   const type: StreamType =
     rawType === 'dash' || rawType === 'embed' || rawType === 'hls'
       ? rawType
-      : detectStreamType(url);
+      : isEncryptedUrl(url)
+        ? 'hls'
+        : detectStreamType(url);
 
   const source: ChannelSource = {
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 60) : `Server ${index + 1}`,
@@ -108,7 +111,7 @@ export function validateChannelInput(raw: Partial<Channel>): { channel?: Channel
     if (!s || typeof s.url !== 'string' || !s.url.trim()) {
       return { error: `Source ${i + 1}: stream URL is required.` };
     }
-    if (!isSafeHttpUrl(s.url)) {
+    if (!isSafeHttpUrl(s.url) && !isEncryptedUrl(s.url)) {
       return { error: `Source ${i + 1}: stream URL must be a valid http:// or https:// URL.` };
     }
     if (s.type === 'dash' && s.drm) {

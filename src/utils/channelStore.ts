@@ -132,6 +132,7 @@ export function formatChannelsAsTypeScript(list: Channel[]): string {
 
 export async function saveChannelsTsToServer(
   list: Channel[],
+  encryptUrls = true,
 ): Promise<{ ok: boolean; backend: StorageBackend; message: string }> {
   try {
     const res = await fetch('/api/channels/export-ts', {
@@ -140,7 +141,7 @@ export async function saveChannelsTsToServer(
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({ channels: list }),
+      body: JSON.stringify({ channels: list, encryptUrls }),
     });
     const contentType = res.headers.get('content-type') || '';
     if (res.ok && contentType.includes('application/json')) {
@@ -149,7 +150,7 @@ export async function saveChannelsTsToServer(
       return {
         ok: true,
         backend: 'server',
-        message: `Saved ${data?.count ?? list.length} channels to ${data?.path || 'src/data/channels.ts'}.`,
+        message: `Saved ${data?.count ?? list.length} channels to ${data?.path || 'src/data/channels.ts'}${encryptUrls ? ' (URLs encrypted)' : ''}.`,
       };
     }
     if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 500) {

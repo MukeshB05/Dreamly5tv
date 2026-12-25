@@ -76,7 +76,12 @@ function localChannelsApiPlugin(): Plugin {
           } catch (err: any) {
             return sendJson(res, 400, { error: err?.message || 'Invalid request body.' });
           }
-          const { channels: sanitized, error } = sanitizeChannelsPayload(body?.channels);
+          const { channels: sanitized, error } = sanitizeChannelsPayload(body?.channels, {
+            encryptUrls:
+              pathname === '/api/channels/export-ts'
+                ? body?.encryptUrls !== false
+                : Boolean(body?.encryptUrls),
+          });
           if (error || !sanitized) {
             return sendJson(res, 400, { error: error || 'Invalid channel list.' });
           }
@@ -114,6 +119,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    modulePreload: false,
     rolldownOptions: {
       output: {
         codeSplitting: {
@@ -121,10 +127,6 @@ export default defineConfig({
             {
               name: 'react-vendor',
               test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
-            },
-            {
-              name: 'channels-data',
-              test: /src[\\/]data[\\/]channels\.ts$/,
             },
           ],
         },

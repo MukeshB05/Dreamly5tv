@@ -14,6 +14,7 @@ import {
   validateChannelInput,
   type StreamType,
 } from '../utils/channelValidation';
+import { decryptChannelSources, hasEncryptedSource } from '../utils/urlCrypto';
 import { ChannelThumb } from './ChannelThumb';
 import { StreamPreviewPlayer } from './StreamPreviewPlayer';
 
@@ -98,6 +99,7 @@ export function AddChannelPage({
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isSavingTs, setIsSavingTs] = useState(false);
+  const [encryptOnSave, setEncryptOnSave] = useState(true);
 
   const [listSearch, setListSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | StreamType>('all');
@@ -257,7 +259,7 @@ export function AddChannelPage({
     resetForm();
   };
 
-  const handleEdit = (idx: number) => {
+  const handleEdit = async (idx: number) => {
     const ch = channels[idx];
     if (!ch) return;
     setEditingIndex(idx);
@@ -270,7 +272,8 @@ export function AddChannelPage({
     setCustomCategory(allCats.filter((c) => !presetValues.has(c)).join(', '));
     setImg(ch.img || '');
     setImgFallback(ch.imgFallback || '');
-    setSources(channelToSourceDrafts(ch));
+    const decryptedSources = await decryptChannelSources(ch.sources || []);
+    setSources(channelToSourceDrafts({ ...ch, sources: decryptedSources }));
     setFeedback(null);
     setConfirmDeleteIdx(null);
     formTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -337,7 +340,7 @@ export function AddChannelPage({
   const handleSaveChannelsTs = async () => {
     setFeedback(null);
     setIsSavingTs(true);
-    const result = await saveChannelsTsToServer(channels);
+    const result = await saveChannelsTsToServer(channels, encryptOnSave);
     setIsSavingTs(false);
     setFeedback({
       kind: result.ok ? 'success' : 'error',
@@ -361,6 +364,14 @@ export function AddChannelPage({
           </div>
         </div>
         <div className="ac-header-actions">
+          <label className="ac-encrypt-toggle" title="Encrypt source URLs with AES-256-GCM when saving channels.ts">
+            <input
+              type="checkbox"
+              checked={encryptOnSave}
+              onChange={(e) => setEncryptOnSave(e.target.checked)}
+            />
+            <span>Encrypt URLs</span>
+          </label>
           <button
             type="button"
             className="ac-btn ac-btn-ghost"
@@ -771,6 +782,9 @@ export function AddChannelPage({
                         ))}
                         {channel.sources.some((s) => s.drm?.kid && s.drm?.key) && (
                           <span className="ac-type-badge ac-type-drm">DRM</span>
+                        )}
+                        {hasEncryptedSource(channel) && (
+                          <span className="ac-type-badge ac-type-enc">ENC</span>
                         )}
                       </div>
                     </div>

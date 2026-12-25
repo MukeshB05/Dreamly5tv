@@ -2,6 +2,18 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
+export const ENCRYPTED_URL_PREFIX = 'enc:v1:';
+const SEED_PARTS = ['Dr3am', 'ly5', '-Str3', 'am-v1', '-Key!'];
+
+function getStreamCryptoKey() {
+  const seed = (process.env.VITE_STREAM_KEY || '').trim() || SEED_PARTS.join('');
+  return crypto.createHash('sha256').update(seed, 'utf8').digest();
+}
+
+export function isEncryptedUrl(value) {
+  return typeof value === 'string' && value.trim().startsWith(ENCRYPTED_URL_PREFIX);
+}
+
 export function isSafeHttpUrl(value) {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
@@ -14,6 +26,67 @@ export function isSafeHttpUrl(value) {
   }
 }
 
+export function detectStreamType(url) {
+  const lower = String(url || '').trim().toLowerCase();
+  if (!lower) return 'hls';
+  if (/\.mpd(\?|$|#)/.test(lower) || lower.includes('/dash/')) return 'dash';
+  if (/\.m3u8(\?|$|#)/.test(lower) || lower.includes('/hls/')) return 'hls';
+  if (
+    lower.includes('youtube.com/embed') ||
+    lower.includes('youtu.be/') ||
+    lower.includes('dailymotion.com/embed') ||
+    lower.includes('twitch.tv') ||
+    lower.includes('embed') ||
+    lower.includes('player.') ||
+    lower.includes('.html')
+  ) {
+    return 'embed';
+  }
+  return 'hls';
+}
+
+export function encryptStreamUrl(plainUrl) {
+  const trimmed = String(plainUrl || '').trim();
+  if (!trimmed) return '';
+  if (isEncryptedUrl(trimmed)) return trimmed;
+  if (!isSafeHttpUrl(trimmed)) {
+    throw new Error('Only http:// and https:// stream URLs can be encrypted.');
+  }
+  const key = getStreamCryptoKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(trimmed, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  const combined = Buffer.concat([encrypted, authTag]);
+  return `${ENCRYPTED_URL_PREFIX}${iv.toString('base64url')}:${combined.toString('base64url')}`;
+}
+
+export function decryptStreamUrl(value) {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return '';
+  if (!isEncryptedUrl(trimmed)) return trimmed;
+  const body = trimmed.slice(ENCRYPTED_URL_PREFIX.length);
+  const sep = body.indexOf(':');
+  if (sep <= 0 || sep >= body.length - 1) {
+    throw new Error('Invalid encrypted stream URL format.');
+  }
+  const iv = Buffer.from(body.slice(0, sep), 'base64url');
+  const combined = Buffer.from(body.slice(sep + 1), 'base64url');
+  if (iv.length !== 12 || combined.length <= 16) {
+    throw new Error('Invalid encrypted stream URL payload.');
+  }
+  const ciphertext = combined.subarray(0, combined.length - 16);
+  const authTag = combined.subarray(combined.length - 16);
+  const key = getStreamCryptoKey();
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(authTag);
+  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8').trim();
+  if (!isSafeHttpUrl(decrypted)) {
+    throw new Error('Decrypted stream URL must be http:// or https://.');
+  }
+  return decrypted;
+}
+
 export function isSafeImageSrc(value) {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
@@ -24,7 +97,8 @@ export function isSafeImageSrc(value) {
   return isSafeHttpUrl(trimmed);
 }
 
-export function sanitizeChannelsPayload(input) {
+export function sanitizeChannelsPayload(input, options = {}) {
+  const encryptUrls = Boolean(options.encryptUrls);
   if (!Array.isArray(input) || input.length === 0 || input.length > 2000) {
     return { error: 'Channels must be a non-empty array (max 2000 entries).' };
   }
@@ -44,21 +118,46 @@ export function sanitizeChannelsPayload(input) {
     const sources = [];
     for (let j = 0; j < raw.sources.length; j++) {
       const s = raw.sources[j];
-      if (!s || typeof s !== 'object' || !isSafeHttpUrl(s.url)) {
+      if (!s || typeof s !== 'object' || typeof s.url !== 'string' || !s.url.trim()) {
+        return { error: `Channel "${name}", Source ${j + 1}: stream URL required.` };
+      }
+      const rawUrl = s.url.trim();
+      let plainUrl = rawUrl;
+      let alreadyEncrypted = false;
+      if (isEncryptedUrl(rawUrl)) {
+        alreadyEncrypted = true;
+        try {
+          plainUrl = decryptStreamUrl(rawUrl);
+        } catch {
+          return { error: `Channel "${name}", Source ${j + 1}: invalid encrypted stream URL.` };
+        }
+      } else if (!isSafeHttpUrl(rawUrl)) {
         return { error: `Channel "${name}", Source ${j + 1}: valid http/https URL required.` };
       }
+
       const rawType = typeof s.type === 'string' ? s.type.trim().toLowerCase() : '';
       if (rawType && rawType !== 'hls' && rawType !== 'dash' && rawType !== 'embed') {
         return { error: `Channel "${name}", Source ${j + 1}: unsupported stream type.` };
       }
+      const resolvedType =
+        rawType === 'dash' || rawType === 'embed' || rawType === 'hls'
+          ? rawType
+          : detectStreamType(plainUrl);
+
+      const finalUrl = encryptUrls
+        ? alreadyEncrypted
+          ? rawUrl
+          : encryptStreamUrl(plainUrl)
+        : rawUrl;
+
       const sourceObj = {
         name: typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 60) : `Server ${j + 1}`,
-        url: s.url.trim(),
+        url: finalUrl,
       };
-      if (rawType === 'dash' || rawType === 'embed' || rawType === 'hls') {
-        sourceObj.type = rawType;
+      if (resolvedType !== 'hls' || encryptUrls || rawType === 'hls') {
+        sourceObj.type = resolvedType;
       }
-      if (rawType === 'dash' && s.drm && typeof s.drm === 'object') {
+      if (resolvedType === 'dash' && s.drm && typeof s.drm === 'object') {
         const kid = typeof s.drm.kid === 'string' ? s.drm.kid.trim().slice(0, 128) : '';
         const key = typeof s.drm.key === 'string' ? s.drm.key.trim().slice(0, 128) : '';
         if (kid && key) {

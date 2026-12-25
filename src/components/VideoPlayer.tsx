@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { formatChannelMeta } from '../data/categories';
 import type { Channel, ChannelSource, FitMode, SelectOption } from '../types';
+import { decryptStreamUrl } from '../utils/urlCrypto';
 import { ChannelThumb } from './ChannelThumb';
 import { StaticOverlay } from './StaticOverlay';
 
@@ -644,110 +645,126 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         video.onplaying = () => markPlaying(token);
       }
 
-      if (source.type === 'embed') {
-        setEmbedToken(token);
-        setEmbedUrl(source.url);
-        return;
-      }
-
-      if (!video) return;
-
-      if (source.type === 'dash') {
-        if (typeof shaka === 'undefined' || !shaka.Player) {
-          failSource(token, 'Shaka not loaded');
+      const startPlaybackWithUrl = (streamUrl: string) => {
+        if (token !== loadTokenRef.current) return;
+        if (!streamUrl) {
+          failSource(token, 'empty stream URL');
           return;
         }
-        if (shaka.polyfill?.installAll) shaka.polyfill.installAll();
-        if (!shaka.Player.isBrowserSupported()) {
-          failSource(token, 'Shaka unsupported');
+
+        if (source.type === 'embed') {
+          setEmbedToken(token);
+          setEmbedUrl(streamUrl);
           return;
         }
-        const player = new shaka.Player(video);
-        shakaRef.current = player;
-        player.configure({
-          drm: { clearKeys: source.drm ? { [source.drm.kid]: source.drm.key } : {} },
-          streaming: { bufferingGoal: 15, rebufferingGoal: 2, bufferBehind: 15 },
-        });
-        player.addEventListener('error', (event: any) => {
-          if (player !== shakaRef.current) return;
-          if (event.detail?.severity === shaka.util.Error.Severity.CRITICAL) {
-            failSource(loadTokenRef.current, 'Shaka critical error');
+
+        if (!video) return;
+
+        if (source.type === 'dash') {
+          if (typeof shaka === 'undefined' || !shaka.Player) {
+            failSource(token, 'Shaka not loaded');
+            return;
           }
-        });
-        player.addEventListener('variantchanged', () => {
-          if (player === shakaRef.current) updateShakaTracks(player);
-        });
-        player.addEventListener('adaptation', () => {
-          if (player === shakaRef.current) updateShakaTracks(player);
-        });
-        player
-          .load(source.url)
-          .then(() => {
+          if (shaka.polyfill?.installAll) shaka.polyfill.installAll();
+          if (!shaka.Player.isBrowserSupported()) {
+            failSource(token, 'Shaka unsupported');
+            return;
+          }
+          const player = new shaka.Player(video);
+          shakaRef.current = player;
+          player.configure({
+            drm: { clearKeys: source.drm ? { [source.drm.kid]: source.drm.key } : {} },
+            streaming: { bufferingGoal: 15, rebufferingGoal: 2, bufferBehind: 15 },
+          });
+          player.addEventListener('error', (event: any) => {
+            if (player !== shakaRef.current) return;
+            if (event.detail?.severity === shaka.util.Error.Severity.CRITICAL) {
+              failSource(loadTokenRef.current, 'Shaka critical error');
+            }
+          });
+          player.addEventListener('variantchanged', () => {
+            if (player === shakaRef.current) updateShakaTracks(player);
+          });
+          player.addEventListener('adaptation', () => {
+            if (player === shakaRef.current) updateShakaTracks(player);
+          });
+          player
+            .load(streamUrl)
+            .then(() => {
+              if (token !== loadTokenRef.current) return;
+              safePlay(token);
+              window.setTimeout(() => {
+                if (token === loadTokenRef.current && shakaRef.current) updateShakaTracks(shakaRef.current);
+              }, 1000);
+            })
+            .catch((error: any) => {
+              if (token !== loadTokenRef.current || error?.code === 7000) return;
+              failSource(token, 'DASH load failed');
+            });
+          return;
+        }
+
+        if (typeof Hls !== 'undefined' && Hls.isSupported() && !isIOSRef.current) {
+          const h = new Hls({
+            maxBufferLength: 15,
+            maxMaxBufferLength: 30,
+            backBufferLength: 15,
+            enableWorker: true,
+            lowLatencyMode: true,
+            startFragPrefetch: true,
+          });
+          hlsRef.current = h;
+          let netRetries = 0;
+          let mediaRetries = 0;
+          h.loadSource(streamUrl);
+          h.attachMedia(video);
+          h.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (h !== hlsRef.current || token !== loadTokenRef.current) return;
+            updateHlsTracks();
+            safePlay(token);
+          });
+          h.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
+            if (h !== hlsRef.current || token !== loadTokenRef.current) return;
+            updateHlsTracks();
+          });
+          h.on(Hls.Events.LEVEL_SWITCHED, (_ev: any, data: any) => {
+            if (h !== hlsRef.current || token !== loadTokenRef.current) return;
+            if (h.levels && data.level !== undefined && h.levels[data.level]?.height) {
+              setQualityValue(String(data.level));
+            }
+          });
+          h.on(Hls.Events.ERROR, (_ev: any, data: any) => {
+            if (h !== hlsRef.current || token !== loadTokenRef.current || !data.fatal) return;
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              if (netRetries++ < 1) h.startLoad();
+              else failSource(token, `network error: ${data.details}`);
+            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              if (mediaRetries++ < 2) h.recoverMediaError();
+              else failSource(token, `media error: ${data.details}`);
+            } else {
+              failSource(token, `fatal error: ${data.details}`);
+            }
+          });
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.onloadedmetadata = () => {
             if (token !== loadTokenRef.current) return;
             safePlay(token);
-            window.setTimeout(() => {
-              if (token === loadTokenRef.current && shakaRef.current) updateShakaTracks(shakaRef.current);
-            }, 1000);
-          })
-          .catch((error: any) => {
-            if (token !== loadTokenRef.current || error?.code === 7000) return;
-            failSource(token, 'DASH load failed');
-          });
-        return;
-      }
+          };
+          video.onerror = () => failSource(token, 'native playback error');
+          video.src = streamUrl;
+          video.load();
+        } else {
+          failSource(token, 'HLS not supported');
+        }
+      };
 
-      if (typeof Hls !== 'undefined' && Hls.isSupported() && !isIOSRef.current) {
-        const h = new Hls({
-          maxBufferLength: 15,
-          maxMaxBufferLength: 30,
-          backBufferLength: 15,
-          enableWorker: true,
-          lowLatencyMode: true,
-          startFragPrefetch: true,
-        });
-        hlsRef.current = h;
-        let netRetries = 0;
-        let mediaRetries = 0;
-        h.loadSource(source.url);
-        h.attachMedia(video);
-        h.on(Hls.Events.MANIFEST_PARSED, () => {
-          if (h !== hlsRef.current || token !== loadTokenRef.current) return;
-          updateHlsTracks();
-          safePlay(token);
-        });
-        h.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
-          if (h !== hlsRef.current || token !== loadTokenRef.current) return;
-          updateHlsTracks();
-        });
-        h.on(Hls.Events.LEVEL_SWITCHED, (_ev: any, data: any) => {
-          if (h !== hlsRef.current || token !== loadTokenRef.current) return;
-          if (h.levels && data.level !== undefined && h.levels[data.level]?.height) {
-            setQualityValue(String(data.level));
+      decryptStreamUrl(source.url)
+        .then(startPlaybackWithUrl)
+        .catch(() => {
+          if (token === loadTokenRef.current) {
+            failSource(token, 'stream URL decrypt failed');
           }
         });
-        h.on(Hls.Events.ERROR, (_ev: any, data: any) => {
-          if (h !== hlsRef.current || token !== loadTokenRef.current || !data.fatal) return;
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            if (netRetries++ < 1) h.startLoad();
-            else failSource(token, `network error: ${data.details}`);
-          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            if (mediaRetries++ < 2) h.recoverMediaError();
-            else failSource(token, `media error: ${data.details}`);
-          } else {
-            failSource(token, `fatal error: ${data.details}`);
-          }
-        });
-      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.onloadedmetadata = () => {
-          if (token !== loadTokenRef.current) return;
-          safePlay(token);
-        };
-        video.onerror = () => failSource(token, 'native playback error');
-        video.src = source.url;
-        video.load();
-      } else {
-        failSource(token, 'HLS not supported');
-      }
     },
     [
       cleanupPlayers,

@@ -79,7 +79,9 @@ app.put('/api/channels', (req, res) => {
       error: 'Saving channels directly to disk is restricted to localhost requests.',
     });
   }
-  const { channels: sanitized, error } = sanitizeChannelsPayload(req.body?.channels);
+  const { channels: sanitized, error } = sanitizeChannelsPayload(req.body?.channels, {
+    encryptUrls: Boolean(req.body?.encryptUrls),
+  });
   if (error || !sanitized) {
     return res.status(400).json({ error: error || 'Invalid channel list.' });
   }
@@ -101,7 +103,9 @@ app.post('/api/channels/export-ts', (req, res) => {
       error: 'Saving src/data/channels.ts is restricted to localhost requests.',
     });
   }
-  const { channels: sanitized, error } = sanitizeChannelsPayload(req.body?.channels);
+  const { channels: sanitized, error } = sanitizeChannelsPayload(req.body?.channels, {
+    encryptUrls: req.body?.encryptUrls !== false,
+  });
   if (error || !sanitized) {
     return res.status(400).json({ error: error || 'Invalid channel list.' });
   }
