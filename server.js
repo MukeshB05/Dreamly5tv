@@ -11,6 +11,7 @@ import {
   writeChannelsJsonAtomic,
   writeChannelsTsAtomic,
 } from './server/channelsApi.js';
+import { handleStreamProxyRequest } from './server/streamProxy.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,6 +69,13 @@ app.get('/api/channels', (_req, res) => {
   } catch {
     return res.status(500).json({ error: 'Unable to load channels.' });
   }
+});
+
+app.get('/api/stream-proxy', (req, res) => {
+  void handleStreamProxyRequest(req, res);
+});
+app.head('/api/stream-proxy', (req, res) => {
+  void handleStreamProxyRequest(req, res);
 });
 
 app.put('/api/channels', (req, res) => {

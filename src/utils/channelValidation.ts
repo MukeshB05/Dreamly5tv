@@ -140,10 +140,31 @@ export function sanitizeSourceHeaders(raw: unknown): { headers?: SourceHeaders; 
   return Object.keys(headers).length > 0 ? { headers } : {};
 }
 
+export function hasSourceHeaders(headers?: SourceHeaders | null): boolean {
+  return Boolean(headers && (headers.origin?.trim() || headers.referer?.trim() || headers.userAgent?.trim()));
+}
+
 export function hasCustomHeaders(channel: Channel): boolean {
-  return (channel.sources || []).some((s) =>
-    Boolean(s.headers?.origin || s.headers?.referer || s.headers?.userAgent),
-  );
+  return (channel.sources || []).some((s) => hasSourceHeaders(s.headers));
+}
+
+export function buildProxiedStreamUrl(rawUrl: string, headers?: SourceHeaders | null): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed || !isSafeHttpUrl(trimmed) || !hasSourceHeaders(headers)) {
+    return trimmed;
+  }
+  const params = new URLSearchParams();
+  params.set('url', trimmed);
+  if (headers?.origin?.trim() && isSafeHttpUrl(headers.origin)) {
+    params.set('origin', headers.origin.trim());
+  }
+  if (headers?.referer?.trim() && isSafeHttpUrl(headers.referer)) {
+    params.set('referer', headers.referer.trim());
+  }
+  if (headers?.userAgent?.trim()) {
+    params.set('ua', stripControlChars(headers.userAgent).slice(0, 512));
+  }
+  return `/api/stream-proxy?${params.toString()}`;
 }
 
 export function normalizeSource(raw: Partial<ChannelSource>, index: number): ChannelSource | null {

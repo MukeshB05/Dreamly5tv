@@ -8,7 +8,12 @@ import {
 } from 'react';
 import { formatChannelMeta } from '../data/categories';
 import type { Channel, ChannelSource, FitMode, SelectOption } from '../types';
-import { ensureUnmutedEmbedUrl, isYouTubeEmbedUrl } from '../utils/channelValidation';
+import {
+  buildProxiedStreamUrl,
+  ensureUnmutedEmbedUrl,
+  hasSourceHeaders,
+  isYouTubeEmbedUrl,
+} from '../utils/channelValidation';
 import { decryptStreamUrl } from '../utils/urlCrypto';
 import { ChannelThumb } from './ChannelThumb';
 import { StaticOverlay } from './StaticOverlay';
@@ -661,6 +666,9 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
         if (!video) return;
 
+        const useHeaderProxy = hasSourceHeaders(source.headers);
+        const playbackUrl = useHeaderProxy ? buildProxiedStreamUrl(streamUrl, source.headers) : streamUrl;
+
         if (source.type === 'dash') {
           if (typeof shaka === 'undefined' || !shaka.Player) {
             failSource(token, 'Shaka not loaded');
@@ -677,6 +685,24 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
             drm: { clearKeys: source.drm ? { [source.drm.kid]: source.drm.key } : {} },
             streaming: { bufferingGoal: 15, rebufferingGoal: 2, bufferBehind: 15 },
           });
+          if (useHeaderProxy) {
+            const netEngine = player.getNetworkingEngine();
+            netEngine?.registerRequestFilter((_type: any, request: any) => {
+              request.uris = (request.uris || []).map((uri: string) =>
+                uri.startsWith('/api/stream-proxy?') ? uri : buildProxiedStreamUrl(uri, source.headers),
+              );
+            });
+            netEngine?.registerResponseFilter((_type: any, response: any) => {
+              if (typeof response?.uri === 'string' && response.uri.includes('/api/stream-proxy?')) {
+                try {
+                  const orig = new URL(response.uri, window.location.origin).searchParams.get('url');
+                  if (orig) response.uri = orig;
+                } catch {
+                  // ignore malformed uri
+                }
+              }
+            });
+          }
           player.addEventListener('error', (event: any) => {
             if (player !== shakaRef.current) return;
             if (event.detail?.severity === shaka.util.Error.Severity.CRITICAL) {
@@ -717,7 +743,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
           hlsRef.current = h;
           let netRetries = 0;
           let mediaRetries = 0;
-          h.loadSource(streamUrl);
+          let triedDirectFallback = !useHeaderProxy;
+          h.loadSource(playbackUrl);
           h.attachMedia(video);
           h.on(Hls.Events.MANIFEST_PARSED, () => {
             if (h !== hlsRef.current || token !== loadTokenRef.current) return;
@@ -737,6 +764,12 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
           h.on(Hls.Events.ERROR, (_ev: any, data: any) => {
             if (h !== hlsRef.current || token !== loadTokenRef.current || !data.fatal) return;
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              const status = data.response?.code;
+              if (!triedDirectFallback && status === 404) {
+                triedDirectFallback = true;
+                h.loadSource(streamUrl);
+                return;
+              }
               if (netRetries++ < 1) h.startLoad();
               else failSource(token, `network error: ${data.details}`);
             } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
@@ -752,7 +785,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
             safePlay(token);
           };
           video.onerror = () => failSource(token, 'native playback error');
-          video.src = streamUrl;
+          video.src = playbackUrl;
           video.load();
         } else {
           failSource(token, 'HLS not supported');

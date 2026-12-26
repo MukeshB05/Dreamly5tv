@@ -830,9 +830,8 @@ export function AddChannelPage({
                           />
                         </label>
                         <p className="ac-headers-note">
-                          Note: Browsers block overriding Origin, Referer, and User-Agent directly. These
-                          headers are saved with the channel for external M3U players/proxies while web
-                          playback loads the stream URL directly.
+                          These headers are automatically applied by the built-in stream proxy when
+                          playing in Chrome or other browsers (requires the Node/Express or dev server).
                         </p>
                       </div>
                     )}

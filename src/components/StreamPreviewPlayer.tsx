@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChannelSource } from '../types';
-import { detectStreamType, ensureUnmutedEmbedUrl, isSafeHttpUrl } from '../utils/channelValidation';
+import {
+  buildProxiedStreamUrl,
+  detectStreamType,
+  ensureUnmutedEmbedUrl,
+  hasSourceHeaders,
+  isSafeHttpUrl,
+} from '../utils/channelValidation';
 import { decryptStreamUrl, isEncryptedUrl } from '../utils/urlCrypto';
 
 interface StreamPreviewPlayerProps {
@@ -21,6 +27,14 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
   const type = source ? source.type || (isEncryptedUrl(rawUrl) ? 'hls' : detectStreamType(rawUrl)) : 'hls';
   const drmKid = source?.drm?.kid?.trim() || '';
   const drmKey = source?.drm?.key?.trim() || '';
+  const headerOrigin = source?.headers?.origin?.trim() || '';
+  const headerReferer = source?.headers?.referer?.trim() || '';
+  const headerUa = source?.headers?.userAgent?.trim() || '';
+  const useHeaderProxy = hasSourceHeaders({
+    ...(headerOrigin ? { origin: headerOrigin } : {}),
+    ...(headerReferer ? { referer: headerReferer } : {}),
+    ...(headerUa ? { userAgent: headerUa } : {}),
+  });
 
   useEffect(() => {
     const cleanup = () => {
@@ -87,6 +101,15 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
       const video = videoRef.current;
       if (!video) return;
 
+      const sourceHeaders = useHeaderProxy
+        ? {
+            ...(headerOrigin ? { origin: headerOrigin } : {}),
+            ...(headerReferer ? { referer: headerReferer } : {}),
+            ...(headerUa ? { userAgent: headerUa } : {}),
+          }
+        : undefined;
+      const playbackUrl = useHeaderProxy ? buildProxiedStreamUrl(url, sourceHeaders) : url;
+
       if (type === 'dash') {
         if (typeof shaka === 'undefined' || !shaka.Player) {
           setStatus('error');
@@ -105,6 +128,24 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
           drm: { clearKeys: drmKid && drmKey ? { [drmKid]: drmKey } : {} },
           streaming: { bufferingGoal: 10, rebufferingGoal: 2, bufferBehind: 10 },
         });
+        if (useHeaderProxy) {
+          const netEngine = player.getNetworkingEngine();
+          netEngine?.registerRequestFilter((_type: any, request: any) => {
+            request.uris = (request.uris || []).map((uri: string) =>
+              uri.startsWith('/api/stream-proxy?') ? uri : buildProxiedStreamUrl(uri, sourceHeaders),
+            );
+          });
+          netEngine?.registerResponseFilter((_type: any, response: any) => {
+            if (typeof response?.uri === 'string' && response.uri.includes('/api/stream-proxy?')) {
+              try {
+                const orig = new URL(response.uri, window.location.origin).searchParams.get('url');
+                if (orig) response.uri = orig;
+              } catch {
+                // ignore malformed uri
+              }
+            }
+          });
+        }
         player.addEventListener('error', (event: any) => {
           if (cancelled || player !== shakaRef.current) return;
           if (event.detail?.severity === shaka.util.Error.Severity.CRITICAL) {
@@ -138,7 +179,8 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
           lowLatencyMode: true,
         });
         hlsRef.current = hls;
-        hls.loadSource(url);
+        let triedDirectFallback = !useHeaderProxy;
+        hls.loadSource(playbackUrl);
         hls.attachMedia(video);
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           if (cancelled || hls !== hlsRef.current) return;
@@ -149,6 +191,11 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
         });
         hls.on(Hls.Events.ERROR, (_ev: any, data: any) => {
           if (cancelled || hls !== hlsRef.current || !data.fatal) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !triedDirectFallback && data.response?.code === 404) {
+            triedDirectFallback = true;
+            hls.loadSource(url);
+            return;
+          }
           setStatus('error');
           setStatusMessage(`HLS ${data.type || 'stream'} error: ${data.details || 'unavailable'}.`);
         });
@@ -162,7 +209,7 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
           setStatus('error');
           setStatusMessage('Native HLS playback failed.');
         };
-        video.src = url;
+        video.src = playbackUrl;
         video.load();
       } else {
         setStatus('error');
@@ -176,7 +223,7 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
       cancelled = true;
       cleanup();
     };
-  }, [source, rawUrl, type, drmKid, drmKey]);
+  }, [source, rawUrl, type, drmKid, drmKey, headerOrigin, headerReferer, headerUa, useHeaderProxy]);
 
   const safeEmbedUrl = type === 'embed' && resolvedUrl && isSafeHttpUrl(resolvedUrl) ? resolvedUrl : '';
 
@@ -233,7 +280,9 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
             muted
             onPlaying={() => {
               setStatus('playing');
-              setStatusMessage(`Playing ${type.toUpperCase()} stream.`);
+              setStatusMessage(
+                `Playing ${type.toUpperCase()} stream${useHeaderProxy ? ' (custom headers applied)' : ''}.`,
+              );
             }}
             onError={() => {
               if (status !== 'error') {

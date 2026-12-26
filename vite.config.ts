@@ -10,6 +10,7 @@ import {
   writeChannelsJsonAtomic,
   writeChannelsTsAtomic,
 } from './server/channelsApi.js';
+import { handleStreamProxyRequest } from './server/streamProxy.js';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
@@ -51,6 +52,10 @@ function localChannelsApiPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const pathname = (req.url || '').split('?')[0];
+        if (pathname === '/api/stream-proxy' && (req.method === 'GET' || req.method === 'HEAD')) {
+          await handleStreamProxyRequest(req, res);
+          return;
+        }
         if (pathname === '/api/channels' && req.method === 'GET') {
           try {
             return sendJson(res, 200, { channels: readStoredChannels(rootDir) });
