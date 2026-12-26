@@ -109,6 +109,15 @@ export function decryptStreamUrl(value) {
   throw lastError || new Error('Failed to decrypt stream URL.');
 }
 
+function stripControlChars(value) {
+  let out = '';
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) out += value[i];
+  }
+  return out.trim();
+}
+
 export function isSafeImageSrc(value) {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
@@ -186,6 +195,29 @@ export function sanitizeChannelsPayload(input, options = {}) {
           sourceObj.drm = { kid, key };
         }
       }
+      if (s.headers && typeof s.headers === 'object') {
+        const cleanHeaders = {};
+        if (typeof s.headers.origin === 'string' && stripControlChars(s.headers.origin)) {
+          const origin = stripControlChars(s.headers.origin);
+          if (!isSafeHttpUrl(origin)) {
+            return { error: `Channel "${name}", Source ${j + 1}: invalid HTTP Origin URL.` };
+          }
+          cleanHeaders.origin = origin.slice(0, 300);
+        }
+        if (typeof s.headers.referer === 'string' && stripControlChars(s.headers.referer)) {
+          const referer = stripControlChars(s.headers.referer);
+          if (!isSafeHttpUrl(referer)) {
+            return { error: `Channel "${name}", Source ${j + 1}: invalid HTTP Referer URL.` };
+          }
+          cleanHeaders.referer = referer.slice(0, 300);
+        }
+        if (typeof s.headers.userAgent === 'string' && stripControlChars(s.headers.userAgent)) {
+          cleanHeaders.userAgent = stripControlChars(s.headers.userAgent).slice(0, 512);
+        }
+        if (Object.keys(cleanHeaders).length > 0) {
+          sourceObj.headers = cleanHeaders;
+        }
+      }
       sources.push(sourceObj);
     }
 
@@ -214,6 +246,9 @@ export function sanitizeChannelsPayload(input, options = {}) {
     }
     if (typeof raw.number === 'number' || (typeof raw.number === 'string' && raw.number.trim())) {
       entry.number = String(raw.number).trim().slice(0, 16);
+    }
+    if (typeof raw.tvgId === 'string' && stripControlChars(raw.tvgId)) {
+      entry.tvgId = stripControlChars(raw.tvgId).slice(0, 120);
     }
     sanitized.push(entry);
   }

@@ -1895,9 +1895,82 @@
             display: flex;
             gap: 6px;
         }
+        .ac-m3u-box {
+            background: rgba(0, 0, 0, 0.24);
+            border: 1px dashed rgba(255, 255, 255, 0.16);
+            border-radius: 12px;
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .ac-m3u-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+            font-size: 12px;
+            font-weight: 700;
+            color: #e5e7eb;
+        }
+        .ac-m3u-textarea {
+            width: 100%;
+            background: var(--card-bg);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 8px;
+            color: #e5e7eb;
+            padding: 9px 12px;
+            font-size: 12px;
+            line-height: 1.45;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            resize: vertical;
+            min-height: 82px;
+            outline: none;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .ac-m3u-textarea:focus {
+            border-color: var(--primary-color);
+            box-shadow: 0 0 0 2px rgba(229, 9, 20, 0.25);
+        }
         .ac-drm-fields {
             padding-top: 8px;
             border-top: 1px dashed rgba(255, 255, 255, 0.12);
+        }
+        .ac-headers-wrap {
+            padding-top: 8px;
+            border-top: 1px dashed rgba(255, 255, 255, 0.12);
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .ac-headers-toggle {
+            background: transparent;
+            border: 0;
+            color: var(--text-secondary);
+            font-size: 12px;
+            font-weight: 600;
+            padding: 2px 0;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            cursor: pointer;
+            text-align: left;
+        }
+        .ac-headers-toggle:hover {
+            color: #fff;
+        }
+        .ac-headers-body {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .ac-headers-note {
+            font-size: 11px;
+            line-height: 1.4;
+            color: var(--text-secondary);
+            margin: 0;
         }
         .ac-form-footer {
             display: flex;
@@ -2151,6 +2224,7 @@
         .ac-type-dash { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; }
         .ac-type-embed { background: rgba(245, 158, 11, 0.22); color: #fcd34d; }
         .ac-type-drm { background: rgba(229, 9, 20, 0.25); color: #fca5a5; }
+        .ac-type-hdr { background: rgba(20, 184, 166, 0.22); color: #5eead4; }
         .ac-type-enc { background: rgba(139, 92, 246, 0.25); color: #ddd6fe; }
         .ac-encrypt-toggle {
             display: inline-flex;

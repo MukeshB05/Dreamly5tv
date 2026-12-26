@@ -10,10 +10,12 @@ import {
 import {
   detectStreamType,
   getPrimarySourceTypes,
+  hasCustomHeaders,
   isSafeImageSrc,
   validateChannelInput,
   type StreamType,
 } from '../utils/channelValidation';
+import { parseM3uText } from '../utils/m3uParser';
 import { decryptChannelSources, hasEncryptedSource } from '../utils/urlCrypto';
 import { ChannelThumb } from './ChannelThumb';
 import { StreamPreviewPlayer } from './StreamPreviewPlayer';
@@ -25,6 +27,10 @@ interface SourceDraft {
   type: StreamType;
   kid: string;
   key: string;
+  origin: string;
+  referer: string;
+  userAgent: string;
+  showHeaders: boolean;
 }
 
 interface AddChannelPageProps {
@@ -40,6 +46,9 @@ const SELECTABLE_CATEGORIES = CATEGORIES.filter((c) => c.value !== 'all');
 
 let draftIdSeq = 1;
 function makeSourceDraft(partial?: Partial<SourceDraft>, index = 0): SourceDraft {
+  const origin = partial?.origin ?? '';
+  const referer = partial?.referer ?? '';
+  const userAgent = partial?.userAgent ?? '';
   return {
     id: `src-${draftIdSeq++}`,
     name: partial?.name ?? `Server ${index + 1}`,
@@ -47,6 +56,22 @@ function makeSourceDraft(partial?: Partial<SourceDraft>, index = 0): SourceDraft
     type: partial?.type ?? 'hls',
     kid: partial?.kid ?? '',
     key: partial?.key ?? '',
+    origin,
+    referer,
+    userAgent,
+    showHeaders: partial?.showHeaders ?? Boolean(origin || referer || userAgent),
+  };
+}
+
+function buildSourceHeaders(draft: SourceDraft): ChannelSource['headers'] | undefined {
+  const origin = draft.origin.trim();
+  const referer = draft.referer.trim();
+  const userAgent = draft.userAgent.trim();
+  if (!origin && !referer && !userAgent) return undefined;
+  return {
+    ...(origin ? { origin } : {}),
+    ...(referer ? { referer } : {}),
+    ...(userAgent ? { userAgent } : {}),
   };
 }
 
@@ -64,6 +89,9 @@ function channelToSourceDrafts(channel: Channel): SourceDraft[] {
         type,
         kid: src.drm?.kid || '',
         key: src.drm?.key || '',
+        origin: src.headers?.origin || '',
+        referer: src.headers?.referer || '',
+        userAgent: src.headers?.userAgent || '',
       },
       i,
     );
@@ -88,8 +116,10 @@ export function AddChannelPage({
   const editSeqRef = useRef(0);
 
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [m3uText, setM3uText] = useState('');
   const [name, setName] = useState('');
   const [number, setNumber] = useState('');
+  const [tvgId, setTvgId] = useState('');
   const [description, setDescription] = useState('');
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [customCategory, setCustomCategory] = useState('');
@@ -144,7 +174,8 @@ export function AddChannelPage({
           (row.channel.name || '').toLowerCase().includes(q) ||
           row.channelNumber.toLowerCase().includes(q) ||
           cats.includes(q) ||
-          (row.channel.description || '').toLowerCase().includes(q)
+          (row.channel.description || '').toLowerCase().includes(q) ||
+          (row.channel.tvgId || '').toLowerCase().includes(q)
         );
       });
   }, [channels, listSearch, typeFilter]);
@@ -152,14 +183,68 @@ export function AddChannelPage({
   const resetForm = () => {
     editSeqRef.current += 1;
     setEditingIndex(null);
+    setM3uText('');
     setName('');
     setNumber('');
+    setTvgId('');
     setDescription('');
     setSelectedCategories([]);
     setCustomCategory('');
     setImg('');
     setImgFallback('');
     setSources([makeSourceDraft({}, 0)]);
+  };
+
+  const handleParseM3u = () => {
+    const { entries, error } = parseM3uText(m3uText);
+    if (error || entries.length === 0) {
+      setFeedback({ kind: 'error', text: error || 'Could not parse M3U entry.' });
+      return;
+    }
+
+    const entry = entries[0];
+    if (entry.name) setName(entry.name);
+    if (entry.number) setNumber(entry.number);
+    if (entry.tvgId) setTvgId(entry.tvgId);
+    if (entry.img) setImg(entry.img);
+    if (entry.imgFallback) setImgFallback(entry.imgFallback);
+
+    if (entry.categories.length > 0) {
+      const presetByLower = new Map(SELECTABLE_CATEGORIES.map((c) => [c.value.toLowerCase(), c.value]));
+      const matchedPresets: string[] = [];
+      const customCats: string[] = [];
+      for (const cat of entry.categories) {
+        const preset = presetByLower.get(cat.toLowerCase());
+        if (preset) matchedPresets.push(preset);
+        else customCats.push(cat);
+      }
+      setSelectedCategories(Array.from(new Set(matchedPresets)));
+      setCustomCategory(customCats.join(', '));
+    }
+
+    const parsedDraft = makeSourceDraft(
+      {
+        name: sources[0]?.name || 'Server 1',
+        url: entry.url,
+        type: entry.type,
+        kid: entry.drm?.kid || '',
+        key: entry.drm?.key || '',
+        origin: entry.headers?.origin || '',
+        referer: entry.headers?.referer || '',
+        userAgent: entry.headers?.userAgent || '',
+        showHeaders: Boolean(entry.headers?.origin || entry.headers?.referer || entry.headers?.userAgent),
+      },
+      0,
+    );
+    setSources((prev) => (prev.length > 1 ? [parsedDraft, ...prev.slice(1)] : [parsedDraft]));
+
+    const headerCount = [entry.headers?.origin, entry.headers?.referer, entry.headers?.userAgent].filter(Boolean).length;
+    const extraNote = entries.length > 1 ? ` (Loaded first of ${entries.length} entries.)` : '';
+    const hdrNote = headerCount > 0 ? ` ${headerCount} HTTP header${headerCount === 1 ? '' : 's'} detected.` : '';
+    setFeedback({
+      kind: 'success',
+      text: `Filled form from M3U${entry.name ? ` ("${entry.name}")` : ''}.${hdrNote}${extraNote}`,
+    });
   };
 
   const toggleCategory = (catValue: string) => {
@@ -193,6 +278,7 @@ export function AddChannelPage({
   };
 
   const testSourceDraft = (draft: SourceDraft) => {
+    const headers = buildSourceHeaders(draft);
     const src: ChannelSource = {
       name: draft.name.trim() || 'Preview',
       url: draft.url.trim(),
@@ -200,6 +286,7 @@ export function AddChannelPage({
       ...(draft.type === 'dash' && draft.kid.trim() && draft.key.trim()
         ? { drm: { kid: draft.kid.trim(), key: draft.key.trim() } }
         : {}),
+      ...(headers ? { headers } : {}),
     };
     setPreviewState({ source: src, channelName: name.trim() || 'Draft channel' });
   };
@@ -217,18 +304,23 @@ export function AddChannelPage({
     const draftChannel: Partial<Channel> = {
       name,
       number: number.trim() || undefined,
+      tvgId: tvgId.trim() || undefined,
       description,
       category: mergedCategories,
       img: img.trim() || undefined,
       imgFallback: imgFallback.trim() || undefined,
-      sources: sources.map((s, i) => ({
-        name: s.name.trim() || `Server ${i + 1}`,
-        url: s.url.trim(),
-        type: s.type,
-        ...(s.type === 'dash' && (s.kid.trim() || s.key.trim())
-          ? { drm: { kid: s.kid.trim(), key: s.key.trim() } }
-          : {}),
-      })),
+      sources: sources.map((s, i) => {
+        const headers = buildSourceHeaders(s);
+        return {
+          name: s.name.trim() || `Server ${i + 1}`,
+          url: s.url.trim(),
+          type: s.type,
+          ...(s.type === 'dash' && (s.kid.trim() || s.key.trim())
+            ? { drm: { kid: s.kid.trim(), key: s.key.trim() } }
+            : {}),
+          ...(headers ? { headers } : {}),
+        };
+      }),
     };
 
     const { channel, error } = validateChannelInput(draftChannel);
@@ -266,8 +358,10 @@ export function AddChannelPage({
     if (!ch) return;
     const seq = ++editSeqRef.current;
     setEditingIndex(idx);
+    setM3uText('');
     setName(ch.name || '');
     setNumber(ch.number !== undefined ? String(ch.number) : '');
+    setTvgId(ch.tvgId || '');
     setDescription(ch.description || '');
     const allCats = normalizeCategoriesList(ch.category);
     const presetValues = new Set(SELECTABLE_CATEGORIES.map((c) => c.value));
@@ -443,6 +537,40 @@ export function AddChannelPage({
           </div>
 
           <form onSubmit={handleSubmit} className="ac-form">
+            <div className="ac-m3u-box">
+              <div className="ac-m3u-header">
+                <span>
+                  <i className="fas fa-file-import" aria-hidden="true" /> Paste M3U / #EXTINF Entry
+                </span>
+                <div className="ac-source-actions">
+                  {m3uText && (
+                    <button
+                      type="button"
+                      className="ac-btn ac-btn-ghost ac-btn-xs"
+                      onClick={() => setM3uText('')}
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ac-btn ac-btn-primary ac-btn-xs"
+                    onClick={handleParseM3u}
+                  >
+                    <i className="fas fa-magic" /> Parse &amp; Fill
+                  </button>
+                </div>
+              </div>
+              <textarea
+                className="ac-m3u-textarea"
+                rows={4}
+                spellCheck={false}
+                placeholder={'#EXTINF:-1 tvg-id="..." tvg-name="..." tvg-logo="https://..." group-title="Sony LIV" group-logo="https://...",Channel Name\n#EXTVLCOPT:http-origin=https://...\n#EXTVLCOPT:http-referrer=https://...\n#EXTVLCOPT:http-user-agent=Mozilla/5.0 ...\n308\nhttps://example.com/master.m3u8'}
+                value={m3uText}
+                onChange={(e) => setM3uText(e.target.value)}
+              />
+            </div>
+
             <div className="ac-grid-2">
               <label className="ac-field">
                 <span>Channel Name *</span>
@@ -469,6 +597,16 @@ export function AddChannelPage({
 
             <div className="ac-grid-2">
               <label className="ac-field">
+                <span>TVG ID (optional)</span>
+                <input
+                  type="text"
+                  placeholder="e.g. ten3-hd.sonyliv"
+                  value={tvgId}
+                  onChange={(e) => setTvgId(e.target.value)}
+                />
+              </label>
+
+              <label className="ac-field">
                 <span>Language / Description</span>
                 <input
                   type="text"
@@ -477,17 +615,17 @@ export function AddChannelPage({
                   onChange={(e) => setDescription(e.target.value)}
                 />
               </label>
-
-              <label className="ac-field">
-                <span>Custom Category (comma-separated)</span>
-                <input
-                  type="text"
-                  placeholder="e.g. News, Regional"
-                  value={customCategory}
-                  onChange={(e) => setCustomCategory(e.target.value)}
-                />
-              </label>
             </div>
+
+            <label className="ac-field">
+              <span>Custom Category / Group Title (comma-separated)</span>
+              <input
+                type="text"
+                placeholder="e.g. Sony LIV, Sports"
+                value={customCategory}
+                onChange={(e) => setCustomCategory(e.target.value)}
+              />
+            </label>
 
             <div className="ac-field">
               <span>Categories</span>
@@ -634,6 +772,71 @@ export function AddChannelPage({
                       </label>
                     </div>
                   )}
+
+                  <div className="ac-headers-wrap">
+                    <button
+                      type="button"
+                      className="ac-headers-toggle"
+                      onClick={() => updateSource(src.id, { showHeaders: !src.showHeaders })}
+                      aria-expanded={src.showHeaders}
+                    >
+                      <span>
+                        <i
+                          className={`fas fa-chevron-${src.showHeaders ? 'down' : 'right'}`}
+                          aria-hidden="true"
+                        />{' '}
+                        HTTP Headers (Origin / Referer / User-Agent)
+                      </span>
+                      {(src.origin.trim() || src.referer.trim() || src.userAgent.trim()) && (
+                        <span className="ac-type-badge ac-type-hdr">
+                          {
+                            [src.origin.trim(), src.referer.trim(), src.userAgent.trim()].filter(Boolean)
+                              .length
+                          }{' '}
+                          set
+                        </span>
+                      )}
+                    </button>
+
+                    {src.showHeaders && (
+                      <div className="ac-headers-body">
+                        <div className="ac-grid-2">
+                          <label className="ac-field">
+                            <span>HTTP Origin (optional)</span>
+                            <input
+                              type="url"
+                              placeholder="https://www.sonyliv.com"
+                              value={src.origin}
+                              onChange={(e) => updateSource(src.id, { origin: e.target.value })}
+                            />
+                          </label>
+                          <label className="ac-field">
+                            <span>HTTP Referer (optional)</span>
+                            <input
+                              type="url"
+                              placeholder="https://www.sonyliv.com/"
+                              value={src.referer}
+                              onChange={(e) => updateSource(src.id, { referer: e.target.value })}
+                            />
+                          </label>
+                        </div>
+                        <label className="ac-field">
+                          <span>User-Agent (optional)</span>
+                          <input
+                            type="text"
+                            placeholder="Mozilla/5.0 (Windows NT 10.0; Win64; x64) ..."
+                            value={src.userAgent}
+                            onChange={(e) => updateSource(src.id, { userAgent: e.target.value })}
+                          />
+                        </label>
+                        <p className="ac-headers-note">
+                          Note: Browsers block overriding Origin, Referer, and User-Agent directly. These
+                          headers are saved with the channel for external M3U players/proxies while web
+                          playback loads the stream URL directly.
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -786,6 +989,9 @@ export function AddChannelPage({
                         ))}
                         {channel.sources.some((s) => s.drm?.kid && s.drm?.key) && (
                           <span className="ac-type-badge ac-type-drm">DRM</span>
+                        )}
+                        {hasCustomHeaders(channel) && (
+                          <span className="ac-type-badge ac-type-hdr">HDR</span>
                         )}
                         {hasEncryptedSource(channel) && (
                           <span className="ac-type-badge ac-type-enc">ENC</span>

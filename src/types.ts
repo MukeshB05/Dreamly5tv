@@ -3,11 +3,18 @@ export interface DrmConfig {
   key: string;
 }
 
+export interface SourceHeaders {
+  origin?: string;
+  referer?: string;
+  userAgent?: string;
+}
+
 export interface ChannelSource {
   name?: string;
   url: string;
   type?: 'hls' | 'dash' | 'embed' | string;
   drm?: DrmConfig;
+  headers?: SourceHeaders;
 }
 
 export interface Channel {
@@ -18,6 +25,7 @@ export interface Channel {
   category?: string | string[];
   description?: string;
   number?: number | string;
+  tvgId?: string;
 }
 
 export interface NumberedChannel {

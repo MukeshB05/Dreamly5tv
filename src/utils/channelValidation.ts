@@ -1,4 +1,4 @@
-import type { Channel, ChannelSource } from '../types';
+import type { Channel, ChannelSource, SourceHeaders } from '../types';
 import { isEncryptedUrl } from './urlCrypto';
 
 export type StreamType = 'hls' | 'dash' | 'embed';
@@ -102,6 +102,50 @@ export function ensureUnmutedEmbedUrl(rawUrl: string): string {
   }
 }
 
+function stripControlChars(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) out += value[i];
+  }
+  return out.trim();
+}
+
+export function sanitizeSourceHeaders(raw: unknown): { headers?: SourceHeaders; error?: string } {
+  if (!raw || typeof raw !== 'object') return {};
+  const input = raw as Partial<SourceHeaders>;
+  const headers: SourceHeaders = {};
+
+  const origin = typeof input.origin === 'string' ? stripControlChars(input.origin) : '';
+  if (origin) {
+    if (!isSafeHttpUrl(origin)) {
+      return { error: 'HTTP Origin must be a valid http:// or https:// URL.' };
+    }
+    headers.origin = origin.slice(0, 300);
+  }
+
+  const referer = typeof input.referer === 'string' ? stripControlChars(input.referer) : '';
+  if (referer) {
+    if (!isSafeHttpUrl(referer)) {
+      return { error: 'HTTP Referer must be a valid http:// or https:// URL.' };
+    }
+    headers.referer = referer.slice(0, 300);
+  }
+
+  const userAgent = typeof input.userAgent === 'string' ? stripControlChars(input.userAgent) : '';
+  if (userAgent) {
+    headers.userAgent = userAgent.slice(0, 512);
+  }
+
+  return Object.keys(headers).length > 0 ? { headers } : {};
+}
+
+export function hasCustomHeaders(channel: Channel): boolean {
+  return (channel.sources || []).some((s) =>
+    Boolean(s.headers?.origin || s.headers?.referer || s.headers?.userAgent),
+  );
+}
+
 export function normalizeSource(raw: Partial<ChannelSource>, index: number): ChannelSource | null {
   const url = typeof raw.url === 'string' ? raw.url.trim() : '';
   if (!url || (!isSafeHttpUrl(url) && !isEncryptedUrl(url))) return null;
@@ -131,6 +175,11 @@ export function normalizeSource(raw: Partial<ChannelSource>, index: number): Cha
     if (kid && key) {
       source.drm = { kid: kid.slice(0, 128), key: key.slice(0, 128) };
     }
+  }
+
+  const { headers } = sanitizeSourceHeaders(raw.headers);
+  if (headers) {
+    source.headers = headers;
   }
 
   return source;
@@ -170,6 +219,12 @@ export function validateChannelInput(raw: Partial<Channel>): { channel?: Channel
         return { error: `Source ${i + 1}: provide both ClearKey KID and Key, or leave both blank.` };
       }
     }
+    if (s.headers) {
+      const headerCheck = sanitizeSourceHeaders(s.headers);
+      if (headerCheck.error) {
+        return { error: `Source ${i + 1}: ${headerCheck.error}` };
+      }
+    }
     const normalized = normalizeSource(s, i);
     if (!normalized) {
       return { error: `Source ${i + 1}: invalid stream source.` };
@@ -188,6 +243,7 @@ export function validateChannelInput(raw: Partial<Channel>): { channel?: Channel
 
   const description = typeof raw.description === 'string' ? raw.description.trim().slice(0, 120) : '';
   const numRaw = raw.number !== undefined && raw.number !== null ? String(raw.number).trim() : '';
+  const tvgId = typeof raw.tvgId === 'string' ? stripControlChars(raw.tvgId).slice(0, 120) : '';
 
   const channel: Channel = {
     name,
@@ -199,6 +255,7 @@ export function validateChannelInput(raw: Partial<Channel>): { channel?: Channel
   else if (categories.length > 1) channel.category = categories;
   if (description) channel.description = description;
   if (numRaw) channel.number = numRaw;
+  if (tvgId) channel.tvgId = tvgId;
 
   return { channel };
 }
