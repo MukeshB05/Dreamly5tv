@@ -196,8 +196,22 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
             hls.loadSource(url);
             return;
           }
+          let proxyError = '';
+          const respData = data.networkDetails?.response;
+          if (typeof respData === 'string' && respData.trim().startsWith('{')) {
+            try {
+              const parsed = JSON.parse(respData);
+              if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+                proxyError = parsed.error.trim();
+              }
+            } catch {
+              // ignore non-JSON body
+            }
+          }
           setStatus('error');
-          setStatusMessage(`HLS ${data.type || 'stream'} error: ${data.details || 'unavailable'}.`);
+          setStatusMessage(
+            proxyError || `HLS ${data.type || 'stream'} error: ${data.details || 'unavailable'}.`,
+          );
         });
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.onloadedmetadata = () => {

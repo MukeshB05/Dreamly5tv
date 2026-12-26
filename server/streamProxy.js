@@ -126,7 +126,15 @@ function buildUpstreamHeaders(params, clientRange) {
     }
   }
   if (params.referer && isSafeHttpUrl(params.referer)) {
-    headers.Referer = params.referer.slice(0, 300);
+    try {
+      const refParsed = new URL(params.referer);
+      headers.Referer = (refParsed.pathname === '/' && !refParsed.search && !params.referer.endsWith('/')
+        ? `${refParsed.origin}/`
+        : refParsed.toString()
+      ).slice(0, 300);
+    } catch {
+      headers.Referer = params.referer.slice(0, 300);
+    }
   }
   if (params.userAgent) {
     const cleanUa = stripControlChars(params.userAgent).slice(0, 512);
@@ -159,7 +167,40 @@ function resolveAbsoluteMediaUrl(uri, baseUrl) {
   }
 }
 
+function extractSameOriginAuthParams(baseUrl) {
+  const auth = {};
+  try {
+    const parsed = new URL(baseUrl);
+    for (const key of ['hdnea', 'hdnts']) {
+      const val = parsed.searchParams.get(key);
+      if (val) auth[key] = val;
+    }
+  } catch {
+    // ignore malformed url
+  }
+  return auth;
+}
+
+function appendSameOriginAuthParams(targetUrl, baseUrl, authParams) {
+  const keys = Object.keys(authParams);
+  if (keys.length === 0) return targetUrl;
+  try {
+    const baseParsed = new URL(baseUrl);
+    const targetParsed = new URL(targetUrl);
+    if (targetParsed.origin !== baseParsed.origin) return targetUrl;
+    for (const key of keys) {
+      if (!targetParsed.searchParams.has(key)) {
+        targetParsed.searchParams.set(key, authParams[key]);
+      }
+    }
+    return targetParsed.toString();
+  } catch {
+    return targetUrl;
+  }
+}
+
 export function rewriteM3u8Playlist(playlistText, baseUrl, params) {
+  const authParams = extractSameOriginAuthParams(baseUrl);
   const lines = playlistText.split(/\r?\n/);
   const rewritten = lines.map((line) => {
     const trimmed = line.trim();
@@ -168,12 +209,14 @@ export function rewriteM3u8Playlist(playlistText, baseUrl, params) {
       return line.replace(/URI="([^"]+)"/g, (_match, rawUri) => {
         const abs = resolveAbsoluteMediaUrl(rawUri, baseUrl);
         if (!abs) return `URI="${rawUri}"`;
-        return `URI="${makeProxyHref(abs, params)}"`;
+        const withAuth = appendSameOriginAuthParams(abs, baseUrl, authParams);
+        return `URI="${makeProxyHref(withAuth, params)}"`;
       });
     }
     const abs = resolveAbsoluteMediaUrl(trimmed, baseUrl);
     if (!abs) return line;
-    return makeProxyHref(abs, params);
+    const withAuth = appendSameOriginAuthParams(abs, baseUrl, authParams);
+    return makeProxyHref(withAuth, params);
   });
   return rewritten.join('\n');
 }
@@ -297,8 +340,19 @@ export async function handleStreamProxyRequest(req, res) {
 
     const { response, finalUrl } = result;
     if (!response.ok && response.status !== 206) {
+      let detail = `Upstream stream returned HTTP ${response.status}.`;
+      if (response.status === 403) {
+        detail =
+          'Upstream stream returned HTTP 403 (Access Denied — stream CDN may block this server IP/region or reject the headers).';
+      } else if (response.status === 404) {
+        detail = 'Upstream stream returned HTTP 404 (stream not found or link expired).';
+      }
       await response.body?.cancel().catch(() => {});
-      return sendJsonError(res, response.status >= 400 && response.status < 600 ? response.status : 502, `Upstream stream returned HTTP ${response.status}.`);
+      return sendJsonError(
+        res,
+        response.status >= 400 && response.status < 600 ? response.status : 502,
+        detail,
+      );
     }
 
     const upstreamContentType = response.headers.get('content-type') || '';
