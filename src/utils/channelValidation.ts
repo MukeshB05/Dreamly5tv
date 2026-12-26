@@ -167,6 +167,69 @@ export function buildProxiedStreamUrl(rawUrl: string, headers?: SourceHeaders | 
   return `/api/stream-proxy?${params.toString()}`;
 }
 
+export function normalizeClearKeyHex(value?: string | null): string {
+  const raw = (value || '').trim();
+  if (!raw) return '';
+  const noHyphens = raw.replace(/-/g, '');
+  if (/^[0-9a-fA-F]{32}$/.test(noHyphens)) {
+    return noHyphens.toLowerCase();
+  }
+  // Support 16-byte base64 / base64url ClearKey values
+  if (/^[A-Za-z0-9+/_-]{22,24}={0,2}$/.test(raw) && typeof atob === 'function') {
+    try {
+      const normalized = raw.replace(/-/g, '+').replace(/_/g, '/');
+      const padded = normalized + '==='.slice((normalized.length + 3) % 4);
+      const bin = atob(padded);
+      if (bin.length === 16) {
+        let hex = '';
+        for (let i = 0; i < bin.length; i++) {
+          hex += bin.charCodeAt(i).toString(16).padStart(2, '0');
+        }
+        return hex;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return raw.toLowerCase();
+}
+
+export function formatShakaError(err: unknown): string {
+  const errorObj = err as { code?: unknown; data?: unknown } | null;
+  const code = Number(errorObj?.code || 0);
+  const data = Array.isArray(errorObj?.data) ? errorObj.data : [];
+  if (code === 1001) {
+    const httpStatus = Number(data[1] || 0);
+    if (httpStatus === 403) {
+      return 'DASH manifest blocked (HTTP 403 — Access Denied, expired token, or region block).';
+    }
+    if (httpStatus === 404) {
+      return 'DASH manifest not found (HTTP 404 — check stream URL or expired link).';
+    }
+    if (httpStatus === 400) {
+      return 'DASH manifest rejected (HTTP 400 — invalid request or expired token).';
+    }
+    if (httpStatus >= 400) {
+      return `DASH manifest returned HTTP ${httpStatus}.`;
+    }
+  }
+  if (code === 1002) {
+    return 'Network or CORS error loading DASH manifest. Check the URL, internet connection, or required HTTP headers.';
+  }
+  if (code === 1003) {
+    return 'DASH manifest request timed out.';
+  }
+  if (code >= 4000 && code < 5000) {
+    return `Invalid DASH manifest format (Shaka code ${code}).`;
+  }
+  if (code >= 6000 && code < 7000) {
+    return `ClearKey DRM error (Shaka code ${code}). Check the ClearKey KID and Key.`;
+  }
+  return code
+    ? `Failed to load DASH stream (Shaka code ${code}).`
+    : 'Failed to load DASH manifest. Check URL, CORS, or ClearKey DRM.';
+}
+
 export function normalizeSource(raw: Partial<ChannelSource>, index: number): ChannelSource | null {
   const url = typeof raw.url === 'string' ? raw.url.trim() : '';
   if (!url || (!isSafeHttpUrl(url) && !isEncryptedUrl(url))) return null;

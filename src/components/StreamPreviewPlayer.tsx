@@ -4,8 +4,10 @@ import {
   buildProxiedStreamUrl,
   detectStreamType,
   ensureUnmutedEmbedUrl,
+  formatShakaError,
   hasSourceHeaders,
   isSafeHttpUrl,
+  normalizeClearKeyHex,
 } from '../utils/channelValidation';
 import { decryptStreamUrl, isEncryptedUrl } from '../utils/urlCrypto';
 
@@ -122,20 +124,37 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
           setStatusMessage('DASH playback is not supported in this browser.');
           return;
         }
-        const player = new shaka.Player(video);
+        const normalizedKid = normalizeClearKeyHex(drmKid);
+        const normalizedKey = normalizeClearKeyHex(drmKey);
+        const player = new shaka.Player();
         shakaRef.current = player;
+        try {
+          await player.attach(video);
+        } catch {
+          if (!cancelled && player === shakaRef.current) {
+            setStatus('error');
+            setStatusMessage('Could not attach DASH player to preview video.');
+          }
+          return;
+        }
+        if (cancelled || player !== shakaRef.current) {
+          player.destroy().catch(() => {});
+          return;
+        }
         player.configure({
-          drm: { clearKeys: drmKid && drmKey ? { [drmKid]: drmKey } : {} },
+          drm: { clearKeys: normalizedKid && normalizedKey ? { [normalizedKid]: normalizedKey } : {} },
           streaming: { bufferingGoal: 10, rebufferingGoal: 2, bufferBehind: 10 },
         });
-        if (useHeaderProxy) {
-          const netEngine = player.getNetworkingEngine();
-          netEngine?.registerRequestFilter((_type: any, request: any) => {
+        let proxyActiveForDash = useHeaderProxy;
+        const netEngine = player.getNetworkingEngine();
+        if (useHeaderProxy && netEngine) {
+          netEngine.registerRequestFilter((_type: any, request: any) => {
+            if (!proxyActiveForDash) return;
             request.uris = (request.uris || []).map((uri: string) =>
               uri.startsWith('/api/stream-proxy?') ? uri : buildProxiedStreamUrl(uri, sourceHeaders),
             );
           });
-          netEngine?.registerResponseFilter((_type: any, response: any) => {
+          netEngine.registerResponseFilter((_type: any, response: any) => {
             if (typeof response?.uri === 'string' && response.uri.includes('/api/stream-proxy?')) {
               try {
                 const orig = new URL(response.uri, window.location.origin).searchParams.get('url');
@@ -150,7 +169,7 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
           if (cancelled || player !== shakaRef.current) return;
           if (event.detail?.severity === shaka.util.Error.Severity.CRITICAL) {
             setStatus('error');
-            setStatusMessage(`DASH error (code ${event.detail?.code || 'unknown'}).`);
+            setStatusMessage(formatShakaError(event.detail));
           }
         });
         player
@@ -164,8 +183,17 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
           })
           .catch((err: any) => {
             if (cancelled || err?.code === 7000) return;
+            if (proxyActiveForDash && err?.code === 1001 && Number(err?.data?.[1]) === 404) {
+              proxyActiveForDash = false;
+              player.load(url).catch((retryErr: any) => {
+                if (cancelled || retryErr?.code === 7000) return;
+                setStatus('error');
+                setStatusMessage(formatShakaError(retryErr));
+              });
+              return;
+            }
             setStatus('error');
-            setStatusMessage('Failed to load DASH manifest. Check URL, CORS, or ClearKey DRM.');
+            setStatusMessage(formatShakaError(err));
           });
         return;
       }

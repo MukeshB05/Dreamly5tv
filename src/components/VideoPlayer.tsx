@@ -13,6 +13,7 @@ import {
   ensureUnmutedEmbedUrl,
   hasSourceHeaders,
   isYouTubeEmbedUrl,
+  normalizeClearKeyHex,
 } from '../utils/channelValidation';
 import { decryptStreamUrl } from '../utils/urlCrypto';
 import { ChannelThumb } from './ChannelThumb';
@@ -679,15 +680,19 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
             failSource(token, 'Shaka unsupported');
             return;
           }
+          const normKid = normalizeClearKeyHex(source.drm?.kid);
+          const normKey = normalizeClearKeyHex(source.drm?.key);
           const player = new shaka.Player(video);
           shakaRef.current = player;
           player.configure({
-            drm: { clearKeys: source.drm ? { [source.drm.kid]: source.drm.key } : {} },
+            drm: { clearKeys: normKid && normKey ? { [normKid]: normKey } : {} },
             streaming: { bufferingGoal: 15, rebufferingGoal: 2, bufferBehind: 15 },
           });
+          let proxyActiveForDash = useHeaderProxy;
           if (useHeaderProxy) {
             const netEngine = player.getNetworkingEngine();
             netEngine?.registerRequestFilter((_type: any, request: any) => {
+              if (!proxyActiveForDash) return;
               request.uris = (request.uris || []).map((uri: string) =>
                 uri.startsWith('/api/stream-proxy?') ? uri : buildProxiedStreamUrl(uri, source.headers),
               );
@@ -726,6 +731,23 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
             })
             .catch((error: any) => {
               if (token !== loadTokenRef.current || error?.code === 7000) return;
+              if (proxyActiveForDash && error?.code === 1001 && Number(error?.data?.[1]) === 404) {
+                proxyActiveForDash = false;
+                player
+                  .load(streamUrl)
+                  .then(() => {
+                    if (token !== loadTokenRef.current) return;
+                    safePlay(token);
+                    window.setTimeout(() => {
+                      if (token === loadTokenRef.current && shakaRef.current) updateShakaTracks(shakaRef.current);
+                    }, 1000);
+                  })
+                  .catch((retryErr: any) => {
+                    if (token !== loadTokenRef.current || retryErr?.code === 7000) return;
+                    failSource(token, 'DASH load failed');
+                  });
+                return;
+              }
               failSource(token, 'DASH load failed');
             });
           return;

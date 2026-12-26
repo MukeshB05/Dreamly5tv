@@ -235,6 +235,8 @@ function isAllowedSafeMediaContentType(ct) {
   return (
     lower.includes('mpegurl') ||
     lower.includes('dash+xml') ||
+    lower === 'application/xml' ||
+    lower === 'text/xml' ||
     lower.startsWith('video/') ||
     lower.startsWith('audio/') ||
     lower === 'application/octet-stream' ||
