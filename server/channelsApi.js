@@ -189,10 +189,26 @@ export function sanitizeChannelsPayload(input, options = {}) {
         sourceObj.type = resolvedType;
       }
       if (resolvedType === 'dash' && s.drm && typeof s.drm === 'object') {
+        const rawScheme = typeof s.drm.scheme === 'string' ? s.drm.scheme.trim().toLowerCase() : '';
+        if (rawScheme && rawScheme !== 'clearkey' && rawScheme !== 'widevine' && rawScheme !== 'playready') {
+          return { error: `Channel "${name}", Source ${j + 1}: unsupported DRM scheme.` };
+        }
+        const licenseUrl = typeof s.drm.licenseUrl === 'string' ? stripControlChars(s.drm.licenseUrl) : '';
+        if (licenseUrl && !isSafeHttpUrl(licenseUrl)) {
+          return { error: `Channel "${name}", Source ${j + 1}: invalid DRM license URL.` };
+        }
         const kid = typeof s.drm.kid === 'string' ? s.drm.kid.trim().slice(0, 128) : '';
         const key = typeof s.drm.key === 'string' ? s.drm.key.trim().slice(0, 128) : '';
+        const drmObj = {};
+        if (rawScheme) drmObj.scheme = rawScheme;
+        if (licenseUrl) drmObj.licenseUrl = licenseUrl.slice(0, 512);
         if (kid && key) {
-          sourceObj.drm = { kid, key };
+          drmObj.kid = kid;
+          drmObj.key = key;
+        }
+        if (drmObj.licenseUrl || (drmObj.kid && drmObj.key)) {
+          if (!drmObj.scheme) drmObj.scheme = 'clearkey';
+          sourceObj.drm = drmObj;
         }
       }
       if (s.headers && typeof s.headers === 'object') {
@@ -213,6 +229,9 @@ export function sanitizeChannelsPayload(input, options = {}) {
         }
         if (typeof s.headers.userAgent === 'string' && stripControlChars(s.headers.userAgent)) {
           cleanHeaders.userAgent = stripControlChars(s.headers.userAgent).slice(0, 512);
+        }
+        if (typeof s.headers.cookie === 'string' && stripControlChars(s.headers.cookie)) {
+          cleanHeaders.cookie = stripControlChars(s.headers.cookie).slice(0, 1024);
         }
         if (Object.keys(cleanHeaders).length > 0) {
           sourceObj.headers = cleanHeaders;

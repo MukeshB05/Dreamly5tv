@@ -1,12 +1,17 @@
+export type DrmScheme = 'clearkey' | 'widevine' | 'playready';
+
 export interface DrmConfig {
-  kid: string;
-  key: string;
+  scheme?: DrmScheme;
+  licenseUrl?: string;
+  kid?: string;
+  key?: string;
 }
 
 export interface SourceHeaders {
   origin?: string;
   referer?: string;
   userAgent?: string;
+  cookie?: string;
 }
 
 export interface ChannelSource {

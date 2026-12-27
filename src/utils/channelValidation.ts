@@ -1,4 +1,4 @@
-import type { Channel, ChannelSource, SourceHeaders } from '../types';
+import type { Channel, ChannelSource, DrmConfig, DrmScheme, SourceHeaders } from '../types';
 import { isEncryptedUrl } from './urlCrypto';
 
 export type StreamType = 'hls' | 'dash' | 'embed';
@@ -137,15 +137,31 @@ export function sanitizeSourceHeaders(raw: unknown): { headers?: SourceHeaders; 
     headers.userAgent = userAgent.slice(0, 512);
   }
 
+  const cookie = typeof input.cookie === 'string' ? stripControlChars(input.cookie) : '';
+  if (cookie) {
+    headers.cookie = cookie.slice(0, 1024);
+  }
+
   return Object.keys(headers).length > 0 ? { headers } : {};
 }
 
 export function hasSourceHeaders(headers?: SourceHeaders | null): boolean {
-  return Boolean(headers && (headers.origin?.trim() || headers.referer?.trim() || headers.userAgent?.trim()));
+  return Boolean(
+    headers &&
+      (headers.origin?.trim() ||
+        headers.referer?.trim() ||
+        headers.userAgent?.trim() ||
+        headers.cookie?.trim()),
+  );
 }
 
 export function hasCustomHeaders(channel: Channel): boolean {
   return (channel.sources || []).some((s) => hasSourceHeaders(s.headers));
+}
+
+export function hasSourceDrm(source?: ChannelSource | null): boolean {
+  const drm = source?.drm;
+  return Boolean(drm && (drm.licenseUrl?.trim() || (drm.kid?.trim() && drm.key?.trim())));
 }
 
 export function buildProxiedStreamUrl(rawUrl: string, headers?: SourceHeaders | null): string {
@@ -163,6 +179,9 @@ export function buildProxiedStreamUrl(rawUrl: string, headers?: SourceHeaders | 
   }
   if (headers?.userAgent?.trim()) {
     params.set('ua', stripControlChars(headers.userAgent).slice(0, 512));
+  }
+  if (headers?.cookie?.trim()) {
+    params.set('cookie', stripControlChars(headers.cookie).slice(0, 1024));
   }
   return `/api/stream-proxy?${params.toString()}`;
 }
@@ -223,11 +242,68 @@ export function formatShakaError(err: unknown): string {
     return `Invalid DASH manifest format (Shaka code ${code}).`;
   }
   if (code >= 6000 && code < 7000) {
-    return `ClearKey DRM error (Shaka code ${code}). Check the ClearKey KID and Key.`;
+    return `DRM error (Shaka code ${code}). Check the DRM scheme, license URL, or ClearKey KID and Key.`;
   }
   return code
     ? `Failed to load DASH stream (Shaka code ${code}).`
-    : 'Failed to load DASH manifest. Check URL, CORS, or ClearKey DRM.';
+    : 'Failed to load DASH manifest. Check URL, CORS, or DRM settings.';
+}
+
+export function sanitizeDrmConfig(raw: unknown): { drm?: DrmConfig; error?: string } {
+  if (!raw || typeof raw !== 'object') return {};
+  const input = raw as Partial<DrmConfig>;
+  const rawScheme = typeof input.scheme === 'string' ? input.scheme.trim().toLowerCase() : '';
+  if (rawScheme && rawScheme !== 'clearkey' && rawScheme !== 'widevine' && rawScheme !== 'playready') {
+    return { error: 'Unsupported DRM scheme. Choose clearkey, widevine, or playready.' };
+  }
+  const licenseUrl = typeof input.licenseUrl === 'string' ? stripControlChars(input.licenseUrl) : '';
+  if (licenseUrl && !isSafeHttpUrl(licenseUrl)) {
+    return { error: 'DRM License URL must be a valid http:// or https:// URL.' };
+  }
+  const kid = typeof input.kid === 'string' ? input.kid.trim() : '';
+  const key = typeof input.key === 'string' ? input.key.trim() : '';
+  if ((kid && !key) || (!kid && key)) {
+    return { error: 'Provide both ClearKey KID and Key, or leave both blank.' };
+  }
+  const drm: DrmConfig = {};
+  if (rawScheme) drm.scheme = rawScheme as DrmScheme;
+  if (licenseUrl) drm.licenseUrl = licenseUrl.slice(0, 512);
+  if (kid && key) {
+    drm.kid = kid.slice(0, 128);
+    drm.key = key.slice(0, 128);
+  }
+  if (!drm.licenseUrl && !(drm.kid && drm.key)) {
+    return {};
+  }
+  if (!drm.scheme) drm.scheme = 'clearkey';
+  return { drm };
+}
+
+export function buildShakaDrmConfig(drm?: DrmConfig | null): {
+  clearKeys?: Record<string, string>;
+  servers?: Record<string, string>;
+} {
+  if (!drm) return { clearKeys: {} };
+  const scheme: DrmScheme =
+    drm.scheme === 'widevine' || drm.scheme === 'playready' ? drm.scheme : 'clearkey';
+  const licenseUrl = (drm.licenseUrl || '').trim();
+  const normKid = normalizeClearKeyHex(drm.kid);
+  const normKey = normalizeClearKeyHex(drm.key);
+
+  if (scheme === 'widevine') {
+    return licenseUrl ? { servers: { 'com.widevine.alpha': licenseUrl } } : {};
+  }
+  if (scheme === 'playready') {
+    return licenseUrl ? { servers: { 'com.microsoft.playready': licenseUrl } } : {};
+  }
+  const cfg: { clearKeys?: Record<string, string>; servers?: Record<string, string> } = {};
+  if (normKid && normKey) {
+    cfg.clearKeys = { [normKid]: normKey };
+  }
+  if (licenseUrl) {
+    cfg.servers = { 'org.w3.clearkey': licenseUrl };
+  }
+  return Object.keys(cfg).length > 0 ? cfg : { clearKeys: {} };
 }
 
 export function normalizeSource(raw: Partial<ChannelSource>, index: number): ChannelSource | null {
@@ -254,11 +330,8 @@ export function normalizeSource(raw: Partial<ChannelSource>, index: number): Cha
   }
 
   if (type === 'dash' && raw.drm && typeof raw.drm === 'object') {
-    const kid = typeof raw.drm.kid === 'string' ? raw.drm.kid.trim() : '';
-    const key = typeof raw.drm.key === 'string' ? raw.drm.key.trim() : '';
-    if (kid && key) {
-      source.drm = { kid: kid.slice(0, 128), key: key.slice(0, 128) };
-    }
+    const { drm } = sanitizeDrmConfig(raw.drm);
+    if (drm) source.drm = drm;
   }
 
   const { headers } = sanitizeSourceHeaders(raw.headers);
@@ -297,10 +370,9 @@ export function validateChannelInput(raw: Partial<Channel>): { channel?: Channel
       return { error: `Source ${i + 1}: stream URL must be a valid http:// or https:// URL.` };
     }
     if (s.type === 'dash' && s.drm) {
-      const kid = (s.drm.kid || '').trim();
-      const key = (s.drm.key || '').trim();
-      if ((kid && !key) || (!kid && key)) {
-        return { error: `Source ${i + 1}: provide both ClearKey KID and Key, or leave both blank.` };
+      const drmCheck = sanitizeDrmConfig(s.drm);
+      if (drmCheck.error) {
+        return { error: `Source ${i + 1}: ${drmCheck.error}` };
       }
     }
     if (s.headers) {

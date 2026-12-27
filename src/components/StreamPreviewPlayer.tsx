@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { ChannelSource } from '../types';
 import {
   buildProxiedStreamUrl,
+  buildShakaDrmConfig,
   detectStreamType,
   ensureUnmutedEmbedUrl,
   formatShakaError,
+  hasSourceDrm,
   hasSourceHeaders,
   isSafeHttpUrl,
-  normalizeClearKeyHex,
 } from '../utils/channelValidation';
 import { decryptStreamUrl, isEncryptedUrl } from '../utils/urlCrypto';
 
@@ -27,15 +28,19 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
 
   const rawUrl = source?.url?.trim() || '';
   const type = source ? source.type || (isEncryptedUrl(rawUrl) ? 'hls' : detectStreamType(rawUrl)) : 'hls';
+  const drmScheme = source?.drm?.scheme || 'clearkey';
+  const drmLicenseUrl = source?.drm?.licenseUrl?.trim() || '';
   const drmKid = source?.drm?.kid?.trim() || '';
   const drmKey = source?.drm?.key?.trim() || '';
   const headerOrigin = source?.headers?.origin?.trim() || '';
   const headerReferer = source?.headers?.referer?.trim() || '';
   const headerUa = source?.headers?.userAgent?.trim() || '';
+  const headerCookie = source?.headers?.cookie?.trim() || '';
   const useHeaderProxy = hasSourceHeaders({
     ...(headerOrigin ? { origin: headerOrigin } : {}),
     ...(headerReferer ? { referer: headerReferer } : {}),
     ...(headerUa ? { userAgent: headerUa } : {}),
+    ...(headerCookie ? { cookie: headerCookie } : {}),
   });
 
   useEffect(() => {
@@ -108,6 +113,7 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
             ...(headerOrigin ? { origin: headerOrigin } : {}),
             ...(headerReferer ? { referer: headerReferer } : {}),
             ...(headerUa ? { userAgent: headerUa } : {}),
+            ...(headerCookie ? { cookie: headerCookie } : {}),
           }
         : undefined;
       const playbackUrl = useHeaderProxy ? buildProxiedStreamUrl(url, sourceHeaders) : url;
@@ -124,8 +130,6 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
           setStatusMessage('DASH playback is not supported in this browser.');
           return;
         }
-        const normalizedKid = normalizeClearKeyHex(drmKid);
-        const normalizedKey = normalizeClearKeyHex(drmKey);
         const player = new shaka.Player();
         shakaRef.current = player;
         try {
@@ -142,7 +146,12 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
           return;
         }
         player.configure({
-          drm: { clearKeys: normalizedKid && normalizedKey ? { [normalizedKid]: normalizedKey } : {} },
+          drm: buildShakaDrmConfig({
+            scheme: drmScheme,
+            ...(drmLicenseUrl ? { licenseUrl: drmLicenseUrl } : {}),
+            ...(drmKid ? { kid: drmKid } : {}),
+            ...(drmKey ? { key: drmKey } : {}),
+          }),
           streaming: { bufferingGoal: 10, rebufferingGoal: 2, bufferBehind: 10 },
         });
         let proxyActiveForDash = useHeaderProxy;
@@ -265,7 +274,20 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
       cancelled = true;
       cleanup();
     };
-  }, [source, rawUrl, type, drmKid, drmKey, headerOrigin, headerReferer, headerUa, useHeaderProxy]);
+  }, [
+    source,
+    rawUrl,
+    type,
+    drmScheme,
+    drmLicenseUrl,
+    drmKid,
+    drmKey,
+    headerOrigin,
+    headerReferer,
+    headerUa,
+    headerCookie,
+    useHeaderProxy,
+  ]);
 
   const safeEmbedUrl = type === 'embed' && resolvedUrl && isSafeHttpUrl(resolvedUrl) ? resolvedUrl : '';
 
@@ -278,7 +300,7 @@ export function StreamPreviewPlayer({ source, channelName, onClose }: StreamPrev
           {source && (
             <span className={`ac-type-badge ac-type-${type}`}>
               {type.toUpperCase()}
-              {type === 'dash' && drmKid && drmKey ? ' · DRM' : ''}
+              {type === 'dash' && hasSourceDrm(source) ? ` · ${drmScheme.toUpperCase()}` : ''}
             </span>
           )}
           {source && isEncryptedUrl(rawUrl) && (

@@ -10,10 +10,10 @@ import { formatChannelMeta } from '../data/categories';
 import type { Channel, ChannelSource, FitMode, SelectOption } from '../types';
 import {
   buildProxiedStreamUrl,
+  buildShakaDrmConfig,
   ensureUnmutedEmbedUrl,
   hasSourceHeaders,
   isYouTubeEmbedUrl,
-  normalizeClearKeyHex,
 } from '../utils/channelValidation';
 import { decryptStreamUrl } from '../utils/urlCrypto';
 import { ChannelThumb } from './ChannelThumb';
@@ -680,12 +680,10 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
             failSource(token, 'Shaka unsupported');
             return;
           }
-          const normKid = normalizeClearKeyHex(source.drm?.kid);
-          const normKey = normalizeClearKeyHex(source.drm?.key);
           const player = new shaka.Player(video);
           shakaRef.current = player;
           player.configure({
-            drm: { clearKeys: normKid && normKey ? { [normKid]: normKey } : {} },
+            drm: buildShakaDrmConfig(source.drm),
             streaming: { bufferingGoal: 15, rebufferingGoal: 2, bufferBehind: 15 },
           });
           let proxyActiveForDash = useHeaderProxy;

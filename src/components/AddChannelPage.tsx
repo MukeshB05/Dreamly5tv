@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { CATEGORIES, getChannelNumber } from '../data/categories';
-import type { Channel, ChannelSource } from '../types';
+import type { Channel, ChannelSource, DrmScheme } from '../types';
 import {
   downloadTextFile,
   sanitizeChannelList,
@@ -11,11 +11,19 @@ import {
   detectStreamType,
   getPrimarySourceTypes,
   hasCustomHeaders,
+  hasSourceDrm,
   isSafeImageSrc,
   validateChannelInput,
   type StreamType,
 } from '../utils/channelValidation';
 import { parseM3uText } from '../utils/m3uParser';
+import {
+  DRM_SCHEME_OPTIONS,
+  USER_AGENT_PRESETS,
+  detectUserAgentPreset,
+  resolveUserAgentValue,
+  type UserAgentPresetId,
+} from '../utils/streamPresets';
 import { decryptChannelSources, hasEncryptedSource } from '../utils/urlCrypto';
 import { ChannelThumb } from './ChannelThumb';
 import { StreamPreviewPlayer } from './StreamPreviewPlayer';
@@ -25,12 +33,15 @@ interface SourceDraft {
   name: string;
   url: string;
   type: StreamType;
+  drmScheme: DrmScheme;
+  drmLicenseUrl: string;
   kid: string;
   key: string;
+  cookie: string;
   origin: string;
   referer: string;
+  uaPreset: UserAgentPresetId;
   userAgent: string;
-  showHeaders: boolean;
 }
 
 interface AddChannelPageProps {
@@ -46,32 +57,49 @@ const SELECTABLE_CATEGORIES = CATEGORIES.filter((c) => c.value !== 'all');
 
 let draftIdSeq = 1;
 function makeSourceDraft(partial?: Partial<SourceDraft>, index = 0): SourceDraft {
-  const origin = partial?.origin ?? '';
-  const referer = partial?.referer ?? '';
-  const userAgent = partial?.userAgent ?? '';
+  const uaRaw = partial?.userAgent ?? '';
+  const uaPreset = partial?.uaPreset ?? detectUserAgentPreset(uaRaw);
   return {
     id: `src-${draftIdSeq++}`,
     name: partial?.name ?? `Server ${index + 1}`,
     url: partial?.url ?? '',
     type: partial?.type ?? 'hls',
+    drmScheme: partial?.drmScheme ?? 'clearkey',
+    drmLicenseUrl: partial?.drmLicenseUrl ?? '',
     kid: partial?.kid ?? '',
     key: partial?.key ?? '',
-    origin,
-    referer,
-    userAgent,
-    showHeaders: partial?.showHeaders ?? Boolean(origin || referer || userAgent),
+    cookie: partial?.cookie ?? '',
+    origin: partial?.origin ?? '',
+    referer: partial?.referer ?? '',
+    uaPreset,
+    userAgent: uaPreset === 'custom' ? uaRaw : '',
   };
 }
 
 function buildSourceHeaders(draft: SourceDraft): ChannelSource['headers'] | undefined {
   const origin = draft.origin.trim();
   const referer = draft.referer.trim();
-  const userAgent = draft.userAgent.trim();
-  if (!origin && !referer && !userAgent) return undefined;
+  const cookie = draft.cookie.trim();
+  const userAgent = resolveUserAgentValue(draft.uaPreset, draft.userAgent);
+  if (!origin && !referer && !userAgent && !cookie) return undefined;
   return {
     ...(origin ? { origin } : {}),
     ...(referer ? { referer } : {}),
     ...(userAgent ? { userAgent } : {}),
+    ...(cookie ? { cookie } : {}),
+  };
+}
+
+function buildSourceDrm(draft: SourceDraft): ChannelSource['drm'] | undefined {
+  if (draft.type !== 'dash') return undefined;
+  const licenseUrl = draft.drmLicenseUrl.trim();
+  const kid = draft.drmScheme === 'clearkey' ? draft.kid.trim() : '';
+  const key = draft.drmScheme === 'clearkey' ? draft.key.trim() : '';
+  if (!licenseUrl && !kid && !key) return undefined;
+  return {
+    scheme: draft.drmScheme,
+    ...(licenseUrl ? { licenseUrl } : {}),
+    ...(kid || key ? { kid, key } : {}),
   };
 }
 
@@ -82,16 +110,25 @@ function channelToSourceDrafts(channel: Channel): SourceDraft[] {
   return channel.sources.map((src, i) => {
     const rawType = (src.type || detectStreamType(src.url || '')).toLowerCase();
     const type: StreamType = rawType === 'dash' || rawType === 'embed' ? rawType : 'hls';
+    const rawScheme = src.drm?.scheme;
+    const drmScheme: DrmScheme =
+      rawScheme === 'widevine' || rawScheme === 'playready' ? rawScheme : 'clearkey';
+    const rawUa = src.headers?.userAgent || '';
+    const uaPreset = detectUserAgentPreset(rawUa);
     return makeSourceDraft(
       {
         name: src.name || `Server ${i + 1}`,
         url: src.url || '',
         type,
+        drmScheme,
+        drmLicenseUrl: src.drm?.licenseUrl || '',
         kid: src.drm?.kid || '',
         key: src.drm?.key || '',
+        cookie: src.headers?.cookie || '',
         origin: src.headers?.origin || '',
         referer: src.headers?.referer || '',
-        userAgent: src.headers?.userAgent || '',
+        uaPreset,
+        userAgent: uaPreset === 'custom' ? rawUa : '',
       },
       i,
     );
@@ -152,7 +189,7 @@ export function AddChannelPage({
       if (types.includes('hls')) hls++;
       if (types.includes('dash')) dash++;
       if (types.includes('embed')) embed++;
-      if ((ch.sources || []).some((s) => s.drm?.kid && s.drm?.key)) drm++;
+      if ((ch.sources || []).some((s) => hasSourceDrm(s))) drm++;
     }
     return { total: channels.length, hls, dash, embed, drm };
   }, [channels]);
@@ -222,23 +259,33 @@ export function AddChannelPage({
       setCustomCategory(customCats.join(', '));
     }
 
+    const rawUa = entry.headers?.userAgent || '';
+    const uaPreset = detectUserAgentPreset(rawUa);
     const parsedDraft = makeSourceDraft(
       {
         name: sources[0]?.name || 'Server 1',
         url: entry.url,
         type: entry.type,
+        drmScheme: entry.drm?.scheme || 'clearkey',
+        drmLicenseUrl: entry.drm?.licenseUrl || '',
         kid: entry.drm?.kid || '',
         key: entry.drm?.key || '',
+        cookie: entry.headers?.cookie || '',
         origin: entry.headers?.origin || '',
         referer: entry.headers?.referer || '',
-        userAgent: entry.headers?.userAgent || '',
-        showHeaders: Boolean(entry.headers?.origin || entry.headers?.referer || entry.headers?.userAgent),
+        uaPreset,
+        userAgent: uaPreset === 'custom' ? rawUa : '',
       },
       0,
     );
     setSources((prev) => (prev.length > 1 ? [parsedDraft, ...prev.slice(1)] : [parsedDraft]));
 
-    const headerCount = [entry.headers?.origin, entry.headers?.referer, entry.headers?.userAgent].filter(Boolean).length;
+    const headerCount = [
+      entry.headers?.origin,
+      entry.headers?.referer,
+      entry.headers?.userAgent,
+      entry.headers?.cookie,
+    ].filter(Boolean).length;
     const extraNote = entries.length > 1 ? ` (Loaded first of ${entries.length} entries.)` : '';
     const hdrNote = headerCount > 0 ? ` ${headerCount} HTTP header${headerCount === 1 ? '' : 's'} detected.` : '';
     setFeedback({
@@ -279,13 +326,12 @@ export function AddChannelPage({
 
   const testSourceDraft = (draft: SourceDraft) => {
     const headers = buildSourceHeaders(draft);
+    const drm = buildSourceDrm(draft);
     const src: ChannelSource = {
       name: draft.name.trim() || 'Preview',
       url: draft.url.trim(),
       type: draft.type,
-      ...(draft.type === 'dash' && draft.kid.trim() && draft.key.trim()
-        ? { drm: { kid: draft.kid.trim(), key: draft.key.trim() } }
-        : {}),
+      ...(drm ? { drm } : {}),
       ...(headers ? { headers } : {}),
     };
     setPreviewState({ source: src, channelName: name.trim() || 'Draft channel' });
@@ -311,13 +357,12 @@ export function AddChannelPage({
       imgFallback: imgFallback.trim() || undefined,
       sources: sources.map((s, i) => {
         const headers = buildSourceHeaders(s);
+        const drm = buildSourceDrm(s);
         return {
           name: s.name.trim() || `Server ${i + 1}`,
           url: s.url.trim(),
           type: s.type,
-          ...(s.type === 'dash' && (s.kid.trim() || s.key.trim())
-            ? { drm: { kid: s.kid.trim(), key: s.key.trim() } }
-            : {}),
+          ...(drm ? { drm } : {}),
           ...(headers ? { headers } : {}),
         };
       }),
@@ -734,7 +779,7 @@ export function AddChannelPage({
                   </div>
 
                   <label className="ac-field">
-                    <span>Stream URL *</span>
+                    <span>Media Stream URL *</span>
                     <input
                       type="url"
                       required
@@ -750,78 +795,90 @@ export function AddChannelPage({
                     />
                   </label>
 
-                  {src.type === 'dash' && (
-                    <div className="ac-grid-2 ac-drm-fields">
+                  {src.type !== 'embed' && (
+                    <>
                       <label className="ac-field">
-                        <span>ClearKey KID (optional)</span>
+                        <span>Cookie Value</span>
                         <input
                           type="text"
-                          placeholder="Hex key ID"
-                          value={src.kid}
-                          onChange={(e) => updateSource(src.id, { kid: e.target.value })}
+                          placeholder="hdnea=... or session=..."
+                          value={src.cookie}
+                          onChange={(e) => updateSource(src.id, { cookie: e.target.value })}
                         />
                       </label>
-                      <label className="ac-field">
-                        <span>ClearKey Key (optional)</span>
-                        <input
-                          type="text"
-                          placeholder="Hex key"
-                          value={src.key}
-                          onChange={(e) => updateSource(src.id, { key: e.target.value })}
-                        />
-                      </label>
-                    </div>
-                  )}
 
-                  <div className="ac-headers-wrap">
-                    <button
-                      type="button"
-                      className="ac-headers-toggle"
-                      onClick={() => updateSource(src.id, { showHeaders: !src.showHeaders })}
-                      aria-expanded={src.showHeaders}
-                    >
-                      <span>
-                        <i
-                          className={`fas fa-chevron-${src.showHeaders ? 'down' : 'right'}`}
-                          aria-hidden="true"
-                        />{' '}
-                        HTTP Headers (Origin / Referer / User-Agent)
-                      </span>
-                      {(src.origin.trim() || src.referer.trim() || src.userAgent.trim()) && (
-                        <span className="ac-type-badge ac-type-hdr">
-                          {
-                            [src.origin.trim(), src.referer.trim(), src.userAgent.trim()].filter(Boolean)
-                              .length
-                          }{' '}
-                          set
-                        </span>
-                      )}
-                    </button>
-
-                    {src.showHeaders && (
-                      <div className="ac-headers-body">
-                        <div className="ac-grid-2">
-                          <label className="ac-field">
-                            <span>HTTP Origin (optional)</span>
-                            <input
-                              type="url"
-                              placeholder="https://www.sonyliv.com"
-                              value={src.origin}
-                              onChange={(e) => updateSource(src.id, { origin: e.target.value })}
-                            />
-                          </label>
-                          <label className="ac-field">
-                            <span>HTTP Referer (optional)</span>
-                            <input
-                              type="url"
-                              placeholder="https://www.sonyliv.com/"
-                              value={src.referer}
-                              onChange={(e) => updateSource(src.id, { referer: e.target.value })}
-                            />
-                          </label>
-                        </div>
+                      <div className="ac-grid-2">
                         <label className="ac-field">
-                          <span>User-Agent (optional)</span>
+                          <span>Referer Value</span>
+                          <input
+                            type="url"
+                            placeholder="https://www.sonyliv.com/"
+                            value={src.referer}
+                            onChange={(e) => updateSource(src.id, { referer: e.target.value })}
+                          />
+                        </label>
+                        <label className="ac-field">
+                          <span>Origin Value</span>
+                          <input
+                            type="url"
+                            placeholder="https://www.sonyliv.com"
+                            value={src.origin}
+                            onChange={(e) => updateSource(src.id, { origin: e.target.value })}
+                          />
+                        </label>
+                      </div>
+
+                      {src.type === 'dash' && (
+                        <label className="ac-field">
+                          <span>DRM License URL</span>
+                          <input
+                            type="url"
+                            placeholder="https://license.example.com/..."
+                            value={src.drmLicenseUrl}
+                            onChange={(e) => updateSource(src.id, { drmLicenseUrl: e.target.value })}
+                          />
+                        </label>
+                      )}
+
+                      <div className={src.type === 'dash' ? 'ac-grid-2' : 'ac-field'}>
+                        <label className="ac-field">
+                          <span>UserAgent</span>
+                          <select
+                            value={src.uaPreset}
+                            onChange={(e) =>
+                              updateSource(src.id, { uaPreset: e.target.value as UserAgentPresetId })
+                            }
+                          >
+                            {USER_AGENT_PRESETS.map((preset) => (
+                              <option key={preset.id} value={preset.id}>
+                                {preset.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        {src.type === 'dash' && (
+                          <label className="ac-field">
+                            <span>DrmScheme</span>
+                            <select
+                              value={src.drmScheme}
+                              onChange={(e) =>
+                                updateSource(src.id, { drmScheme: e.target.value as DrmScheme })
+                              }
+                            >
+                              {DRM_SCHEME_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                      </div>
+
+                      {src.uaPreset === 'custom' && (
+                        <label className="ac-field">
+                          <span>Custom User-Agent</span>
                           <input
                             type="text"
                             placeholder="Mozilla/5.0 (Windows NT 10.0; Win64; x64) ..."
@@ -829,13 +886,38 @@ export function AddChannelPage({
                             onChange={(e) => updateSource(src.id, { userAgent: e.target.value })}
                           />
                         </label>
-                        <p className="ac-headers-note">
-                          These headers are automatically applied by the built-in stream proxy when
-                          playing in Chrome or other browsers (requires the Node/Express or dev server).
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                      )}
+
+                      {src.type === 'dash' && src.drmScheme === 'clearkey' && (
+                        <div className="ac-grid-2 ac-drm-fields">
+                          <label className="ac-field">
+                            <span>ClearKey KID (optional)</span>
+                            <input
+                              type="text"
+                              placeholder="32-char hex key ID"
+                              value={src.kid}
+                              onChange={(e) => updateSource(src.id, { kid: e.target.value })}
+                            />
+                          </label>
+                          <label className="ac-field">
+                            <span>ClearKey Key (optional)</span>
+                            <input
+                              type="text"
+                              placeholder="32-char hex key"
+                              value={src.key}
+                              onChange={(e) => updateSource(src.id, { key: e.target.value })}
+                            />
+                          </label>
+                        </div>
+                      )}
+
+                      <p className="ac-headers-note">
+                        Cookie, Referer, Origin, and UserAgent are forwarded by the built-in stream
+                        proxy when playing in Chrome or other browsers (requires the Node/Express or
+                        dev server).
+                      </p>
+                    </>
+                  )}
                 </div>
               ))}
             </div>
@@ -986,7 +1068,7 @@ export function AddChannelPage({
                             {t.toUpperCase()}
                           </span>
                         ))}
-                        {channel.sources.some((s) => s.drm?.kid && s.drm?.key) && (
+                        {channel.sources.some((s) => hasSourceDrm(s)) && (
                           <span className="ac-type-badge ac-type-drm">DRM</span>
                         )}
                         {hasCustomHeaders(channel) && (

@@ -140,6 +140,10 @@ function buildUpstreamHeaders(params, clientRange) {
     const cleanUa = stripControlChars(params.userAgent).slice(0, 512);
     if (cleanUa) headers['User-Agent'] = cleanUa;
   }
+  if (params.cookie) {
+    const cleanCookie = stripControlChars(params.cookie).slice(0, 1024);
+    if (cleanCookie) headers.Cookie = cleanCookie;
+  }
   if (clientRange && /^bytes=\d*-\d*(?:,\s*\d*-\d*)*$/.test(clientRange)) {
     headers.Range = clientRange;
   }
@@ -152,6 +156,7 @@ function makeProxyHref(targetUrl, params) {
   if (params.origin) qs.set('origin', params.origin);
   if (params.referer) qs.set('referer', params.referer);
   if (params.userAgent) qs.set('ua', params.userAgent);
+  if (params.cookie) qs.set('cookie', params.cookie);
   return `/api/stream-proxy?${qs.toString()}`;
 }
 
@@ -314,6 +319,7 @@ export async function handleStreamProxyRequest(req, res) {
     origin: stripControlChars(parsedReqUrl.searchParams.get('origin') || '').slice(0, 300),
     referer: stripControlChars(parsedReqUrl.searchParams.get('referer') || '').slice(0, 300),
     userAgent: stripControlChars(parsedReqUrl.searchParams.get('ua') || '').slice(0, 512),
+    cookie: stripControlChars(parsedReqUrl.searchParams.get('cookie') || '').slice(0, 1024),
   };
 
   if (!targetUrl) {

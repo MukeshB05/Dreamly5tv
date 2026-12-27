@@ -65,6 +65,8 @@ function applyHeaderPair(target: SourceHeaders, rawKey: string, rawValue: string
     target.referer = val.slice(0, 300);
   } else if (key === 'user-agent' || key === 'useragent') {
     target.userAgent = val.slice(0, 512);
+  } else if (key === 'cookie') {
+    target.cookie = val.slice(0, 1024);
   }
 }
 
@@ -96,6 +98,7 @@ function cleanHeaders(headers: SourceHeaders): SourceHeaders | undefined {
   if (headers.origin) out.origin = headers.origin;
   if (headers.referer) out.referer = headers.referer;
   if (headers.userAgent) out.userAgent = headers.userAgent;
+  if (headers.cookie) out.cookie = headers.cookie;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -171,18 +174,47 @@ export function parseM3uText(rawInput: string): {
       continue;
     }
 
+    if (/^#EXTHTTP:/i.test(line)) {
+      const rest = line.replace(/^#EXTHTTP:/i, '').trim();
+      try {
+        const parsed = JSON.parse(rest);
+        if (parsed && typeof parsed === 'object') {
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (typeof v === 'string') applyHeaderPair(curHeaders, k, v);
+          }
+        }
+      } catch {
+        // ignore invalid #EXTHTTP JSON
+      }
+      continue;
+    }
+
     if (/^#KODIPROP:/i.test(line)) {
       const rest = line.replace(/^#KODIPROP:/i, '').trim();
       const eqIdx = rest.indexOf('=');
       if (eqIdx > 0) {
         const key = rest.slice(0, eqIdx).trim().toLowerCase();
         const val = stripControlChars(rest.slice(eqIdx + 1));
-        if (key === 'inputstream.adaptive.license_key' && val.includes(':')) {
-          const colonIdx = val.indexOf(':');
-          const kid = val.slice(0, colonIdx).trim();
-          const k = val.slice(colonIdx + 1).trim();
-          if (kid && k && !val.startsWith('http')) {
-            curDrm = { kid: kid.slice(0, 128), key: k.slice(0, 128) };
+        if (key === 'inputstream.adaptive.license_type') {
+          const lt = val.toLowerCase();
+          if (lt.includes('widevine')) curDrm = { ...(curDrm || {}), scheme: 'widevine' };
+          else if (lt.includes('playready')) curDrm = { ...(curDrm || {}), scheme: 'playready' };
+          else if (lt.includes('clearkey')) curDrm = { ...(curDrm || {}), scheme: 'clearkey' };
+        } else if (key === 'inputstream.adaptive.license_key') {
+          if (isSafeHttpUrl(val)) {
+            curDrm = { ...(curDrm || {}), licenseUrl: val.slice(0, 512) };
+          } else if (val.includes(':')) {
+            const colonIdx = val.indexOf(':');
+            const kid = val.slice(0, colonIdx).trim();
+            const k = val.slice(colonIdx + 1).trim();
+            if (kid && k && !val.startsWith('http')) {
+              curDrm = {
+                ...(curDrm || {}),
+                scheme: curDrm?.scheme || 'clearkey',
+                kid: kid.slice(0, 128),
+                key: k.slice(0, 128),
+              };
+            }
           }
         }
       }
