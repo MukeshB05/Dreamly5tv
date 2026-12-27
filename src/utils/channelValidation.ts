@@ -249,11 +249,20 @@ export function formatShakaError(err: unknown): string {
     : 'Failed to load DASH manifest. Check URL, CORS, or DRM settings.';
 }
 
+export function normalizeDrmScheme(value?: unknown): DrmScheme | '' | null {
+  const raw = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!raw) return '';
+  if (raw === 'clearkey' || raw === 'org.w3.clearkey') return 'clearkey';
+  if (raw === 'widevine' || raw === 'com.widevine.alpha') return 'widevine';
+  if (raw === 'playready' || raw === 'com.microsoft.playready') return 'playready';
+  return null;
+}
+
 export function sanitizeDrmConfig(raw: unknown): { drm?: DrmConfig; error?: string } {
   if (!raw || typeof raw !== 'object') return {};
   const input = raw as Partial<DrmConfig>;
-  const rawScheme = typeof input.scheme === 'string' ? input.scheme.trim().toLowerCase() : '';
-  if (rawScheme && rawScheme !== 'clearkey' && rawScheme !== 'widevine' && rawScheme !== 'playready') {
+  const scheme = normalizeDrmScheme(input.scheme);
+  if (scheme === null) {
     return { error: 'Unsupported DRM scheme. Choose clearkey, widevine, or playready.' };
   }
   const licenseUrl = typeof input.licenseUrl === 'string' ? stripControlChars(input.licenseUrl) : '';
@@ -266,7 +275,7 @@ export function sanitizeDrmConfig(raw: unknown): { drm?: DrmConfig; error?: stri
     return { error: 'Provide both ClearKey KID and Key, or leave both blank.' };
   }
   const drm: DrmConfig = {};
-  if (rawScheme) drm.scheme = rawScheme as DrmScheme;
+  if (scheme) drm.scheme = scheme;
   if (licenseUrl) drm.licenseUrl = licenseUrl.slice(0, 512);
   if (kid && key) {
     drm.kid = kid.slice(0, 128);

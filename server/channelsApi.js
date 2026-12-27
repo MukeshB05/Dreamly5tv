@@ -190,7 +190,11 @@ export function sanitizeChannelsPayload(input, options = {}) {
       }
       if (resolvedType === 'dash' && s.drm && typeof s.drm === 'object') {
         const rawScheme = typeof s.drm.scheme === 'string' ? s.drm.scheme.trim().toLowerCase() : '';
-        if (rawScheme && rawScheme !== 'clearkey' && rawScheme !== 'widevine' && rawScheme !== 'playready') {
+        let normalizedScheme = '';
+        if (rawScheme === 'clearkey' || rawScheme === 'org.w3.clearkey') normalizedScheme = 'clearkey';
+        else if (rawScheme === 'widevine' || rawScheme === 'com.widevine.alpha') normalizedScheme = 'widevine';
+        else if (rawScheme === 'playready' || rawScheme === 'com.microsoft.playready') normalizedScheme = 'playready';
+        else if (rawScheme) {
           return { error: `Channel "${name}", Source ${j + 1}: unsupported DRM scheme.` };
         }
         const licenseUrl = typeof s.drm.licenseUrl === 'string' ? stripControlChars(s.drm.licenseUrl) : '';
@@ -200,7 +204,7 @@ export function sanitizeChannelsPayload(input, options = {}) {
         const kid = typeof s.drm.kid === 'string' ? s.drm.kid.trim().slice(0, 128) : '';
         const key = typeof s.drm.key === 'string' ? s.drm.key.trim().slice(0, 128) : '';
         const drmObj = {};
-        if (rawScheme) drmObj.scheme = rawScheme;
+        if (normalizedScheme) drmObj.scheme = normalizedScheme;
         if (licenseUrl) drmObj.licenseUrl = licenseUrl.slice(0, 512);
         if (kid && key) {
           drmObj.kid = kid;

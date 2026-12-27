@@ -165,8 +165,8 @@ export function parseM3uText(rawInput: string): {
       continue;
     }
 
-    if (/^#EXTVLCOPT:/i.test(line)) {
-      const rest = line.replace(/^#EXTVLCOPT:/i, '').trim();
+    if (/^#?EXTVLCOPT:/i.test(line)) {
+      const rest = line.replace(/^#?EXTVLCOPT:/i, '').trim();
       const eqIdx = rest.indexOf('=');
       if (eqIdx > 0) {
         applyHeaderPair(curHeaders, rest.slice(0, eqIdx), rest.slice(eqIdx + 1));
@@ -174,8 +174,8 @@ export function parseM3uText(rawInput: string): {
       continue;
     }
 
-    if (/^#EXTHTTP:/i.test(line)) {
-      const rest = line.replace(/^#EXTHTTP:/i, '').trim();
+    if (/^#?EXTHTTP:/i.test(line)) {
+      const rest = line.replace(/^#?EXTHTTP:/i, '').trim();
       try {
         const parsed = JSON.parse(rest);
         if (parsed && typeof parsed === 'object') {
@@ -189,8 +189,8 @@ export function parseM3uText(rawInput: string): {
       continue;
     }
 
-    if (/^#KODIPROP:/i.test(line)) {
-      const rest = line.replace(/^#KODIPROP:/i, '').trim();
+    if (/^#?KODIPROP:/i.test(line)) {
+      const rest = line.replace(/^#?KODIPROP:/i, '').trim();
       const eqIdx = rest.indexOf('=');
       if (eqIdx > 0) {
         const key = rest.slice(0, eqIdx).trim().toLowerCase();
@@ -203,6 +203,23 @@ export function parseM3uText(rawInput: string): {
         } else if (key === 'inputstream.adaptive.license_key') {
           if (isSafeHttpUrl(val)) {
             curDrm = { ...(curDrm || {}), licenseUrl: val.slice(0, 512) };
+          } else if (val.startsWith('{')) {
+            try {
+              const jwk = JSON.parse(val) as { keys?: Array<{ kid?: unknown; k?: unknown }> };
+              const firstKey = Array.isArray(jwk?.keys) ? jwk.keys[0] : null;
+              const kid = typeof firstKey?.kid === 'string' ? firstKey.kid.trim() : '';
+              const k = typeof firstKey?.k === 'string' ? firstKey.k.trim() : '';
+              if (kid && k) {
+                curDrm = {
+                  ...(curDrm || {}),
+                  scheme: curDrm?.scheme || 'clearkey',
+                  kid: kid.slice(0, 128),
+                  key: k.slice(0, 128),
+                };
+              }
+            } catch {
+              // ignore invalid JSON ClearKey payload
+            }
           } else if (val.includes(':')) {
             const colonIdx = val.indexOf(':');
             const kid = val.slice(0, colonIdx).trim();
@@ -215,6 +232,24 @@ export function parseM3uText(rawInput: string): {
                 key: k.slice(0, 128),
               };
             }
+          }
+        } else if (key === 'inputstream.adaptive.stream_headers') {
+          for (const seg of val.split('&')) {
+            const segEq = seg.indexOf('=');
+            if (segEq <= 0) continue;
+            const hk = seg.slice(0, segEq);
+            let hv = seg.slice(segEq + 1);
+            try {
+              hv = decodeURIComponent(hv);
+            } catch {
+              // keep raw value
+            }
+            applyHeaderPair(curHeaders, hk, hv);
+          }
+        } else if (key === 'inputstream.adaptive.manifest_type') {
+          const mt = val.toLowerCase();
+          if ((mt === 'mpd' || mt === 'dash') && !curDrm) {
+            curDrm = { scheme: 'clearkey' };
           }
         }
       }
@@ -230,7 +265,12 @@ export function parseM3uText(rawInput: string): {
 
     const baseUrl = splitUrlAndPipeHeaders(line, curHeaders);
     if (isSafeHttpUrl(baseUrl)) {
-      const type = detectStreamType(baseUrl);
+      const detectedType = detectStreamType(baseUrl);
+      const isExplicitHls = /\.m3u8(\?|$|#)/i.test(baseUrl);
+      const type: StreamType = curDrm && !isExplicitHls ? 'dash' : detectedType;
+      const hasUsableDrm = Boolean(
+        curDrm && (curDrm.licenseUrl || (curDrm.kid && curDrm.key) || curDrm.scheme),
+      );
       entries.push({
         name: curName,
         number: curNumber,
@@ -240,7 +280,7 @@ export function parseM3uText(rawInput: string): {
         categories: curCategories,
         url: baseUrl,
         type,
-        ...(type === 'dash' && curDrm ? { drm: curDrm } : {}),
+        ...(type === 'dash' && hasUsableDrm ? { drm: curDrm } : {}),
         ...(cleanHeaders(curHeaders) ? { headers: cleanHeaders(curHeaders) } : {}),
       });
       resetPending();
